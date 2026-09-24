@@ -59,6 +59,7 @@ namespace dry_contact {
 
         void set_toggle_behavior(DryContactBehavior while_closing, DryContactBehavior while_stopped);
         bool toggle_configured() const;
+        bool can_move_to_position(float position);
 
         const Traits& traits() const { return this->traits_; }
 

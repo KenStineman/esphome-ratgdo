@@ -64,6 +64,8 @@ The example matches a Genie CM7600IC screw-drive opener. The settings assume a r
 
 The two settings go together. Open, Close and Stop then send as many toggles as needed; on the example opener, Close while opening sends one toggle to stop and a second to close. On the example opener, a toggle from a stopped door moves it opposite its last direction, so a request to continue in the last direction first moves the door briefly the wrong way, then stops and reverses it. Only a press that starts the door closing waits for the closing delay, if set; a stop goes out at once. An obstruction while closing changes the status to opening. Pressing the wall button while the door moves can leave the inferred status wrong.
 
+With the `toggle_while_*` settings, move to position starts only from fully open or fully closed, where one toggle can only move the door toward the target, and ends reported stopped at the new position. A move is ignored when the door is not fully open or closed, or when it would close and `toggle_while_closing` is `reverse`.
+
 These settings are not available with an encoder.
 
 ## Troubleshooting

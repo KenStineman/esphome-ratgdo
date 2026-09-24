@@ -43,7 +43,7 @@
 
 // Each protocol class provides setup, loop, dump_config, on_shutdown, sync, the light, lock and door
 // actions, call, the dry contact setters (set_*_limit, set_discrete_*_pin, set_toggle_behavior), empty
-// where unused, and toggle_configured, false where unused.
+// where unused, toggle_configured, false where unused, and can_move_to_position, true where unused.
 #if defined(PROTOCOL_SECPLUSV2)
 #include "secplus2.h"
 namespace esphome::ratgdo {

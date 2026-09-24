@@ -114,6 +114,7 @@ namespace secplus2 {
         void set_discrete_close_pin(InternalGPIOPin* pin) { }
         void set_toggle_behavior(DryContactBehavior, DryContactBehavior) { }
         bool toggle_configured() const { return false; }
+        bool can_move_to_position(float) { return true; }
 
     protected:
         void increment_rolling_code_counter(int delta = 1);

@@ -127,6 +127,7 @@ namespace secplus1 {
         void set_discrete_close_pin(InternalGPIOPin* pin) { }
         void set_toggle_behavior(DryContactBehavior, DryContactBehavior) { }
         bool toggle_configured() const { return false; }
+        bool can_move_to_position(float) { return true; }
 
     protected:
         void wall_panel_emulation(size_t index = 0);
