@@ -97,6 +97,7 @@ namespace dry_contact {
         void cancel_request();
         void cancel_step();
         void on_resolved(DoorState state);
+        void obstructed();
 
         // Small members grouped at the end
         DoorState door_state_;

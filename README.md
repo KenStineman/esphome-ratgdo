@@ -60,9 +60,9 @@ ratgdo:
   toggle_while_stopped: reverse    # ignore or reverse (opposite to the last direction)
 ```
 
-The example matches a Genie CM7600IC screw-drive opener. The settings assume a residential opener, on which a toggle stops an opening door.
+The example matches a Genie CM7600IC screw-drive opener. The settings assume a residential opener: a toggle stops an opening door, and the obstruction sensor reverses a closing door and is ignored while opening.
 
-The two settings go together. Open, Close and Stop then send as many toggles as needed; on the example opener, Close while opening sends one toggle to stop and a second to close. On the example opener, a toggle from a stopped door moves it opposite its last direction, so a request to continue in the last direction first moves the door briefly the wrong way, then stops and reverses it. Only a press that starts the door closing waits for the closing delay, if set; a stop goes out at once. Pressing the wall button while the door moves can leave the inferred status wrong.
+The two settings go together. Open, Close and Stop then send as many toggles as needed; on the example opener, Close while opening sends one toggle to stop and a second to close. On the example opener, a toggle from a stopped door moves it opposite its last direction, so a request to continue in the last direction first moves the door briefly the wrong way, then stops and reverses it. Only a press that starts the door closing waits for the closing delay, if set; a stop goes out at once. An obstruction while closing changes the status to opening. Pressing the wall button while the door moves can leave the inferred status wrong.
 
 These settings are not available with an encoder.
 
