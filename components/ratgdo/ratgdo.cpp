@@ -782,6 +782,12 @@ void RATGDOComponent::door_open()
         return; // gets ignored by opener
     }
 
+    if (this->protocol_.toggle_configured()) {
+        // the protocol reaches OPEN one toggle at a time from any state and sets the endpoint timer
+        this->door_action(DoorAction::OPEN);
+        return;
+    }
+
 #ifdef RATGDO_USE_ENCODER
     // Record intended direction so on_encoder_update can detect a wrong-way GDO response.
     enc_intended_dir_ = 1;
@@ -829,6 +835,12 @@ void RATGDOComponent::door_close()
             }
         });
 #endif
+        return;
+    }
+
+    if (this->protocol_.toggle_configured()) {
+        // the protocol reaches CLOSE one toggle at a time from any state and sets the endpoint timer
+        this->door_action(DoorAction::CLOSE);
         return;
     }
 
@@ -885,7 +897,9 @@ void RATGDOComponent::set_closed_endpoint_timer()
 
 void RATGDOComponent::door_stop()
 {
-    if (*this->door_state != DoorState::OPENING && *this->door_state != DoorState::CLOSING) {
+    // with toggle behavior set, the door can be stopped between toggles of a sequence
+    if (*this->door_state != DoorState::OPENING && *this->door_state != DoorState::CLOSING
+        && !this->protocol_.toggle_configured()) {
         ESP_LOGW(TAG, "The door is not moving.");
         return;
     }
@@ -897,7 +911,10 @@ void RATGDOComponent::door_toggle() { this->door_action(DoorAction::TOGGLE); }
 void RATGDOComponent::door_action(DoorAction action)
 {
 #ifdef RATGDO_USE_CLOSING_DELAY
-    if (*this->closing_delay > 0 && (action == DoorAction::CLOSE || (action == DoorAction::TOGGLE && *this->door_state != DoorState::CLOSED))) {
+    // with toggle behavior set, the protocol delays only the press that starts the door closing
+    if (*this->closing_delay > 0
+        && ((action == DoorAction::CLOSE && !this->protocol_.toggle_configured())
+            || (action == DoorAction::TOGGLE && *this->door_state != DoorState::CLOSED))) {
         this->door_action_delayed = DoorActionDelayed::YES;
         this->set_timeout(TIMEOUT_DOOR_ACTION, *this->closing_delay * 1000, [this, action] {
             this->door_action_delayed = DoorActionDelayed::NO;
