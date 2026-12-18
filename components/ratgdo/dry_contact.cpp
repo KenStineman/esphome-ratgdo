@@ -4,6 +4,7 @@
 #include "dry_contact.h"
 #include "common.h"
 #include "esphome/core/gpio.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/scheduler.h"
 #include "ratgdo.h"
@@ -25,6 +26,15 @@ namespace dry_contact {
         this->limits_.close_limit_reached = 0;
         this->limits_.last_close_limit = 0;
         this->door_state_ = DoorState::UNKNOWN;
+
+        if (this->toggle_configured()) {
+            // Not deferred: a brief OBSTRUCTED is followed by CLEAR one check later
+            this->ratgdo_->obstruction_state.subscribe([this](ObstructionState state) {
+                if (state == ObstructionState::OBSTRUCTED) {
+                    this->obstructed();
+                }
+            });
+        }
     }
 
     void DryContact::loop()
@@ -34,6 +44,12 @@ namespace dry_contact {
     void DryContact::dump_config()
     {
         ESP_LOGCONFIG(TAG, "  Protocol: dry contact");
+        if (this->toggle_configured()) {
+            ESP_LOGCONFIG(TAG, "  Toggle while opening: %s, closing: %s; obstruction while closing: %s",
+                LOG_STR_ARG(DryContactBehavior_to_string(this->toggle_.while_opening)),
+                LOG_STR_ARG(DryContactBehavior_to_string(this->toggle_.while_closing)),
+                LOG_STR_ARG(DryContactBehavior_to_string(this->toggle_.obstruction_while_closing)));
+        }
     }
 
     void DryContact::sync()

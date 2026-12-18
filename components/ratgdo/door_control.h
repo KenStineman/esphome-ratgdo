@@ -72,6 +72,7 @@ protected:
     void stop_then_(DoorPending next);
     void keep_moving_(DoorPending next);
     void send_action_(DoorAction action);
+    bool to_sequence_(DoorAction action);
     DoorAction close_action_();
 #ifdef RATGDO_USE_CLOSING_DELAY
     bool cancel_delayed_action_();

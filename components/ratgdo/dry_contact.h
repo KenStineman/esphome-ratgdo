@@ -73,6 +73,8 @@ namespace dry_contact {
         // Traits (likely aligned structure)
         Traits traits_;
 
+        ToggleSequence toggle_;
+
         // Small members grouped at the end
         DoorState door_state_;
         struct {

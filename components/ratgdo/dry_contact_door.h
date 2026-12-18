@@ -4,7 +4,28 @@
 
 #include "ratgdo_state.h"
 
+#include <cstdint>
+#include <utility>
+
 namespace esphome::ratgdo::dry_contact {
+
+// The toggle sequence of a single-button opener with toggle behavior set (toggle_while_closing),
+// kept by Host as toggle_. See TOGGLE SEQUENCE in dry_contact_door_impl.h
+struct ToggleSequence {
+    static constexpr uint32_t MIN_PRESS_INTERVAL_MS = 600; // a press is held 500 ms
+    static constexpr uint8_t MAX_TOGGLES = 4; // the worst case needs 3
+
+    uint32_t next_press_ms { 0 };
+    DryContactBehavior while_opening { DryContactBehavior::UNSET }; // STOP or REVERSE
+    DryContactBehavior while_closing { DryContactBehavior::UNSET }; // STOP or REVERSE
+    DryContactBehavior obstruction_while_closing { DryContactBehavior::REVERSE }; // REVERSE or STOP
+    DoorAction request { DoorAction::UNKNOWN }; // UNKNOWN when idle
+    DoorState expected { DoorState::UNKNOWN }; // what the press on its way leads to
+    DoorState last_direction { DoorState::UNKNOWN }; // OPENING or CLOSING
+    uint8_t toggles { 0 };
+    bool toggle_pending { false }; // a toggle of the request went out, its state not yet resolved
+    bool delayed_press { false }; // a press waits out the closing delay
+};
 
 // The limit switch and door action handling of DryContact, split out so unit tests can build it
 // against a fake host instead of ESPHome, as DoorControl is for RATGDOComponent. Host is the class
@@ -13,6 +34,7 @@ namespace esphome::ratgdo::dry_contact {
 template <typename Host>
 class DryContactDoor {
 public:
+    // One button pulse (plus the discrete output of an OPEN or CLOSE, when fitted)
     void door_action(DoorAction action);
     void set_open_limit(bool state);
     void set_close_limit(bool state);
@@ -27,8 +49,37 @@ public:
                 || (action == DoorAction::CLOSE && this->host_()->discrete_close_pin_ != nullptr));
     }
 
+    void set_toggle_behavior(DryContactBehavior while_opening, DryContactBehavior while_closing)
+    {
+        this->host_()->toggle_.while_opening = while_opening;
+        this->host_()->toggle_.while_closing = while_closing;
+    }
+    void set_obstruction_behavior(DryContactBehavior while_closing)
+    {
+        this->host_()->toggle_.obstruction_while_closing = while_closing;
+    }
+    // With toggle behavior set, DoorControl hands Open, Close, Stop and Toggle to request()
+    bool toggle_configured() const
+    {
+        return this->host_()->toggle_.while_closing != DryContactBehavior::UNSET;
+    }
+    void request(DoorAction action);
+    // The obstruction sensor tripped
+    void obstructed();
+
 protected:
+    void report(DoorState state);
+    bool request_reached(DoorAction action, DoorState state) const;
+    DoorState state_after_toggle(DoorState state) const;
+    bool reachable(DoorAction action, DoorState state) const;
+    void step();
+    void send_press(DoorAction press, DoorState expected);
+    void cancel_request();
+    void cancel_step();
+    void on_resolved(DoorState state);
+
     Host* host_() { return static_cast<Host*>(this); }
+    const Host* host_() const { return static_cast<const Host*>(this); }
 };
 
 } // namespace esphome::ratgdo::dry_contact
