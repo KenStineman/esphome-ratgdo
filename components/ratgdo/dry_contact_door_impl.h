@@ -6,7 +6,8 @@
 // and the ESP_LOG macros, millis() and scheduler_ids. Host supplies limits_, door_state_, toggle_,
 // ratgdo_ (door_state, received(), set_timeout(), cancel_timeout(), closing_delay with a closing
 // delay, door_action_delayed), tx_pin_, discrete_open_pin_ and discrete_close_pin_
-// (digital_write()).
+// (digital_write()), and for a move to a position ratgdo_'s door_position, opening_duration and
+// closing_duration.
 
 #ifdef RATGDO_DRY_CONTACT_DOOR_IMPL
 
@@ -129,6 +130,7 @@ template <typename Host>
 void DryContactDoor<Host>::request(DoorAction action)
 {
     auto& t = this->host_()->toggle_;
+    t.move_ms = 0; // a new command ends a move waiting to start
     if (action == DoorAction::TOGGLE) {
         if (t.request != DoorAction::UNKNOWN) {
             ESP_LOGD(TAG, "Toggle pressed, dropping %s", LOG_STR_ARG(DoorAction_to_string(t.request)));
@@ -328,6 +330,18 @@ void DryContactDoor<Host>::on_resolved(DoorState state)
     if (state == DoorState::OPENING || state == DoorState::CLOSING) {
         t.last_direction = state;
     }
+    if (t.move_ms != 0) {
+        // The first state change after the move's press starts its timer, or ends the move. Timed
+        // from here, so a closing delay does not shorten it
+        const uint32_t since_press = millis() - (t.next_press_ms - ToggleSequence::MIN_PRESS_INTERVAL_MS);
+        const bool moving = state == t.expected_move && since_press <= ToggleSequence::MOVE_START_WINDOW_MS;
+        const uint32_t move_ms = t.move_ms;
+        t.move_ms = 0;
+        if (moving) {
+            this->host_()->ratgdo_->set_timeout(scheduler_ids::TIMEOUT_MOVE_TO_POSITION, move_ms,
+                [this] { this->request(DoorAction::STOP); });
+        }
+    }
     if (t.request == DoorAction::UNKNOWN) {
         return;
     }
@@ -343,6 +357,48 @@ void DryContactDoor<Host>::on_resolved(DoorState state)
         }
     }
     this->step();
+}
+
+template <typename Host>
+void DryContactDoor<Host>::move_to_position(float position)
+{
+    auto* ratgdo = this->host_()->ratgdo_;
+    const DoorState state = *ratgdo->door_state;
+    if (state != DoorState::OPEN && state != DoorState::CLOSED) {
+        ESP_LOGW(TAG, "Door is not fully open or closed, ignoring move to position");
+        return;
+    }
+    const bool opening = state == DoorState::CLOSED;
+    const float delta = position - (opening ? 0.0f : 1.0f);
+    if ((delta > 0) != opening || delta == 0) {
+        ESP_LOGW(TAG, "Target is not away from the limit, ignoring move to position");
+        return;
+    }
+    const DoorState direction = opening ? DoorState::OPENING : DoorState::CLOSING;
+    if (this->state_after_toggle(direction) != DoorState::STOPPED) {
+        ESP_LOGW(TAG, "Opener does not stop on toggle while %s, ignoring move to position",
+            LOG_STR_ARG(DoorState_to_string(direction)));
+        return;
+    }
+    if (static_cast<int32_t>(this->host_()->toggle_.next_press_ms - millis()) > 0) {
+        ESP_LOGW(TAG, "Previous press still in progress, ignoring move to position");
+        return;
+    }
+    const float duration = opening ? *ratgdo->opening_duration : *ratgdo->closing_duration;
+    if (duration == 0) {
+        ESP_LOGW(TAG, "I don't know duration, ignoring move to position");
+        return;
+    }
+    const float move_ms = 1000 * duration * (opening ? delta : -delta);
+    if (move_ms < ToggleSequence::MIN_MOVE_MS) {
+        ESP_LOGD(TAG, "Door is already at position %.2f", position);
+        return;
+    }
+    ESP_LOGD(TAG, "Moving to position %.2f in %.1fs once the door moves", position, move_ms / 1000);
+    this->request(opening ? DoorAction::OPEN : DoorAction::CLOSE);
+    auto& t = this->host_()->toggle_;
+    t.move_ms = static_cast<uint32_t>(move_ms + 0.5f);
+    t.expected_move = direction;
 }
 
 // The opener reverses or stops a closing door by itself when the obstruction sensor trips, and
