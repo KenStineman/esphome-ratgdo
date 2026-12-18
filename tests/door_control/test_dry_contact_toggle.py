@@ -122,14 +122,6 @@ def test_request_replans_from_a_limit_reached_after_a_press(dry: Door) -> None:
     assert t[1] - t[0] >= 600, dry.trace(m)
 
 
-def test_move_to_position_is_refused(dry: Door) -> None:
-    dry.toggle_behavior("stop", "stop").close_limit(True).durations(10, 10)
-    m = dry.mark()
-    dry.position(0.5).wait(3000)
-    assert dry.actions(m) == [], dry.trace(m)
-    assert dry.logs("Move to position is not available", m), dry.trace(m)
-
-
 # A press that reverses a closing door
 
 
@@ -349,3 +341,134 @@ def test_obstruction_after_the_press_still_reads_opening(dry: Door) -> None:
     g.run(1000)
     dry.obstructed()
     assert dry.state == "OPENING"
+
+
+# Move to position: only from a limit, timed from when the door is reported moving
+
+
+def at_closed(d: Door, opening: str = "stop", closing: str = "stop") -> Door:
+    return d.durations(10, 10).toggle_behavior(opening, closing).close_limit(True)
+
+
+def at_open(d: Door, opening: str = "stop", closing: str = "stop") -> Door:
+    return d.durations(10, 10).toggle_behavior(opening, closing).open_limit(True)
+
+
+def test_move_up_from_closed_is_timed_from_when_the_door_moves(dry: Door) -> None:
+    at_closed(dry)
+    m = dry.mark()
+    dry.position(0.3).wait(1000)  # the opener takes a second to leave the switch
+    dry.close_limit(False)
+    moved = dry.now
+    dry.wait(5000)
+    acts = dry.since(m, "action")
+    assert [e.text for e in acts] == ["OPEN", "TOGGLE"], dry.trace(m)
+    assert acts[1].t - moved == 3000, dry.trace(m)  # 30 % of 10 s
+    assert dry.state == "STOPPED", dry.trace(m)
+    assert abs(dry.door_position - 0.3) < 0.02, dry.trace(m)
+
+
+def test_move_down_from_open_waits_out_the_closing_delay(dry_delay: Door) -> None:
+    at_open(dry_delay).closing_delay(3)
+    start = dry_delay.now
+    m = dry_delay.mark()
+    dry_delay.position(0.6).wait(3200)
+    assert press_times(dry_delay, m) == [start + 3000], dry_delay.trace(m)
+    dry_delay.open_limit(False)
+    moved = dry_delay.now
+    dry_delay.wait(6000)
+    acts = dry_delay.since(m, "action")
+    assert [e.text for e in acts] == ["CLOSE", "TOGGLE"], dry_delay.trace(m)
+    assert acts[1].t - moved == 4000, dry_delay.trace(m)  # 40 % of 10 s
+    assert abs(dry_delay.door_position - 0.6) < 0.02, dry_delay.trace(m)
+
+
+def test_move_from_mid_travel_is_refused(dry: Door) -> None:
+    opening(dry).stop().wait(2000)
+    m = dry.mark()
+    dry.position(0.8).wait(5000)
+    assert dry.actions(m) == [], dry.trace(m)
+    assert dry.logs("not fully open or closed", m), dry.trace(m)
+
+
+def test_move_toward_the_limit_it_is_at_is_refused(dry: Door) -> None:
+    at_open(dry)
+    m = dry.mark()
+    dry.position(1.0).wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_move_down_on_an_opener_that_reverses_while_closing_is_refused(
+    dry: Door,
+) -> None:
+    """The stop press would reverse the door instead of stopping it."""
+    at_open(dry, "stop", "reverse")
+    m = dry.mark()
+    dry.position(0.5).wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+    assert dry.logs("does not stop on toggle while CLOSING", m), dry.trace(m)
+
+
+def test_move_right_after_a_press_is_refused(dry: Door) -> None:
+    at_closed(dry).toggle()
+    m = dry.mark()
+    dry.wait(100).position(0.5).wait(100)
+    assert dry.logs("Previous press still in progress", m), dry.trace(m)
+
+
+def test_move_without_durations_is_refused(dry: Door) -> None:
+    dry.toggle_behavior("stop", "stop").close_limit(True)
+    m = dry.mark()
+    dry.position(0.5).wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+    assert dry.logs("I don't know duration", m), dry.trace(m)
+
+
+def test_move_too_short_for_its_stop_is_skipped(dry: Door) -> None:
+    at_closed(dry)
+    m = dry.mark()
+    dry.position(0.05).wait(2000)  # 500 ms of travel
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_command_before_the_door_moves_ends_the_move(dry: Door) -> None:
+    at_closed(dry)
+    m = dry.mark()
+    dry.position(0.3).wait(200).toggle().wait(1000)
+    dry.close_limit(False).wait(5000)
+    assert "STOPPED" not in dry.states(m), dry.trace(m)
+    assert not dry.timer_pending("move_to_position"), dry.trace(m)
+
+
+def test_obstruction_during_a_move_down_cancels_its_stop(dry: Door) -> None:
+    """The opener reverses by itself; the move's stop press must not stop the reversing door."""
+    at_open(dry)
+    m = dry.mark()
+    dry.position(0.4).wait(1000).open_limit(False).wait(2000)
+    dry.obstructed().wait(6000)
+    assert dry.actions(m) == ["CLOSE"], dry.trace(m)
+    assert dry.state == "OPENING", dry.trace(m)
+
+
+def test_move_whose_press_the_opener_ignored_is_dropped(dry: Door) -> None:
+    """The door did not move after the press; a wall button opens it a minute later. No stop
+    press may go out then.
+    """
+    at_closed(dry)
+    m = dry.mark()
+    dry.position(0.3).wait(60000).close_limit(False).wait(10000)
+    assert dry.actions(m) == ["OPEN"], dry.trace(m)
+
+
+@pytest.mark.parametrize(("at", "target"), [("OPEN", 0.6), ("CLOSED", 0.3)])
+def test_move_on_a_genie_with_shared_beam_stops_at_the_target(
+    dry: Door, at: str, target: float
+) -> None:
+    g = genie(dry, at, True)
+    m = dry.mark()
+    dry.position(target)
+    g.run(12000)
+    assert g.physical == "STOPPED", dry.trace(m)
+    assert dry.state == "STOPPED", dry.trace(m)
+    assert abs(g.pos - target) < 0.05, dry.trace(m)
+    assert abs(dry.door_position - g.pos) < 0.05, dry.trace(m)

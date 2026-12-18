@@ -739,7 +739,9 @@ void DoorControl<Host>::door_move_to_position(float position)
 {
 #if defined(PROTOCOL_DRYCONTACT) && !defined(RATGDO_USE_ENCODER)
     if (this->host_()->protocol_.toggle_configured()) {
-        ESP_LOGW(TAG, "Move to position is not available with toggle behavior set");
+        // The move replaces a move to a position still timing
+        this->host_()->cancel_timeout(TIMEOUT_MOVE_TO_POSITION);
+        this->host_()->protocol_.move_to_position(position);
         return;
     }
 #endif
