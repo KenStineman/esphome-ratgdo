@@ -450,9 +450,28 @@ bool DoorControl<Host>::cancel_delayed_action_()
 }
 #endif
 
+// A single-button dry contact opener with toggle behavior set: DryContactDoor reaches the action one
+// press at a time and reports the states the presses lead to; true when it took the action
+template <typename Host>
+bool DoorControl<Host>::to_sequence_(DoorAction action)
+{
+#if defined(PROTOCOL_DRYCONTACT) && !defined(RATGDO_USE_ENCODER)
+    if (this->host_()->protocol_.toggle_configured()) {
+        // The action replaces a move to a position: its timer would stop the door again
+        this->host_()->cancel_timeout(TIMEOUT_MOVE_TO_POSITION);
+        this->host_()->protocol_.request(action);
+        return true;
+    }
+#endif
+    return false;
+}
+
 template <typename Host>
 void DoorControl<Host>::door_open()
 {
+    if (this->to_sequence_(DoorAction::OPEN)) {
+        return;
+    }
     this->cancel_delayed_action_(); // then open as asked: at OPEN that sends nothing more
     if (*this->host_()->door_state == DoorState::OPENING || this->host_()->door_pending_ != DoorPending::NONE) {
         // Ignored by the opener while opening; behind a STOP on its way a pulse now could restart
@@ -530,6 +549,9 @@ DoorAction DoorControl<Host>::close_action_()
 template <typename Host>
 void DoorControl<Host>::door_close()
 {
+    if (this->to_sequence_(DoorAction::CLOSE)) {
+        return;
+    }
     if (*this->host_()->door_state == DoorState::CLOSING) {
         this->keep_moving_(DoorPending::CLOSE);
         return;
@@ -589,6 +611,9 @@ void DoorControl<Host>::query_status_unless_at_(DoorState end, float after_s)
 template <typename Host>
 void DoorControl<Host>::door_stop()
 {
+    if (this->to_sequence_(DoorAction::STOP)) {
+        return;
+    }
     const bool cancelled = this->cancel_delayed_action_();
     // A STOP on its way means the door moves, even while its state still reads at rest (a
     // correction caught early): the Stop then replaces what waited behind it. On a limit-switch
@@ -610,6 +635,9 @@ void DoorControl<Host>::door_stop()
 template <typename Host>
 void DoorControl<Host>::door_toggle()
 {
+    if (this->to_sequence_(DoorAction::TOGGLE)) {
+        return;
+    }
     if (this->cancel_delayed_action_() && *this->host_()->door_state != DoorState::CLOSED) {
         return; // a second press calls the first off; at CLOSED the Toggle opens the door
     }
@@ -637,6 +665,9 @@ void DoorControl<Host>::door_toggle()
 template <typename Host>
 void DoorControl<Host>::door_action(DoorAction action)
 {
+    if (this->to_sequence_(action)) {
+        return;
+    }
 #ifdef RATGDO_USE_CLOSING_DELAY
     if (*this->host_()->closing_delay > 0 && (action == DoorAction::CLOSE || (action == DoorAction::TOGGLE && *this->host_()->door_state != DoorState::CLOSED))) {
         this->host_()->door_action_delayed = DoorActionDelayed::YES;
@@ -716,6 +747,12 @@ bool DoorControl<Host>::moving_(DoorState state)
 template <typename Host>
 void DoorControl<Host>::door_move_to_position(float position)
 {
+#if defined(PROTOCOL_DRYCONTACT) && !defined(RATGDO_USE_ENCODER)
+    if (this->host_()->protocol_.toggle_configured()) {
+        ESP_LOGW(TAG, "Move to position is not available with toggle behavior set");
+        return;
+    }
+#endif
     // The move replaces what the closing delay holds back; a position close is held back again
     this->cancel_delayed_action_();
     // Moving, or a STOP on its way: (stop first, then) move once the door is at rest

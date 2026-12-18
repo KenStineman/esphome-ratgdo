@@ -109,6 +109,7 @@ namespace ratgdo {
             TIMEOUT_ENCODER_STOPPED,
             TIMEOUT_DOOR_PENDING_EXPIRY,
             TIMEOUT_DIR_CORRECTION,
+            TIMEOUT_DRY_CONTACT_STEP,
             INTERVAL_POSITION_SYNC,
             TIMEOUT_WALL_PANEL_EMULATION,
             TIMER_ID_END, // keep last: timer_pending() looks names up below it
@@ -135,6 +136,8 @@ namespace ratgdo {
             return "door_control_expiry";
         case TIMEOUT_DIR_CORRECTION:
             return "dir_correction";
+        case TIMEOUT_DRY_CONTACT_STEP:
+            return "dry_contact_step";
         case INTERVAL_POSITION_SYNC:
             return "position_sync";
         case TIMEOUT_WALL_PANEL_EMULATION:
@@ -218,6 +221,7 @@ namespace ratgdo {
         FakePin* discrete_open_pin_ { nullptr };
         FakePin* discrete_close_pin_ { nullptr };
         bool discrete_controls_ { false };
+        dry_contact::ToggleSequence toggle_ { };
         DoorState door_state_ { DoorState::UNKNOWN };
         struct {
             uint8_t open_limit_reached : 1;
@@ -671,6 +675,18 @@ void dc_dry_discrete_pins(FakeHost* h, int controls)
     h->protocol_.discrete_close_pin_ = &h->protocol_.close_pin;
     h->protocol_.discrete_controls_ = controls != 0; // wired to the opener's Open and Close terminals
 }
+// toggle_while_opening, toggle_while_closing and obstruction_while_closing, as DryContactBehavior values
+void dc_dry_toggle_behavior(FakeHost* h, int while_opening, int while_closing)
+{
+    h->protocol_.set_toggle_behavior(static_cast<esphome::ratgdo::DryContactBehavior>(while_opening),
+        static_cast<esphome::ratgdo::DryContactBehavior>(while_closing));
+}
+void dc_dry_obstruction_behavior(FakeHost* h, int while_closing)
+{
+    h->protocol_.set_obstruction_behavior(static_cast<esphome::ratgdo::DryContactBehavior>(while_closing));
+}
+// The obstruction sensor tripped, as DryContact's obstruction_state subscription passes it on
+void dc_dry_obstructed(FakeHost* h) { h->protocol_.obstructed(); }
 #endif
 
 #ifdef RATGDO_USE_ENCODER

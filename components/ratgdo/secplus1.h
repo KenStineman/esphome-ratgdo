@@ -70,6 +70,8 @@ namespace secplus1 {
         void set_discrete_open_pin(InternalGPIOPin* pin) { }
         void set_discrete_close_pin(InternalGPIOPin* pin) { }
         void set_discrete_controls(bool discrete) { }
+        void set_toggle_behavior(DryContactBehavior, DryContactBehavior) { }
+        void set_obstruction_behavior(DryContactBehavior) { }
 
     protected:
         optional<RxCommand> read_command();

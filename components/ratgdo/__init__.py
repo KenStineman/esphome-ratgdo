@@ -41,6 +41,7 @@ class RATGDOData:
     vehicle_detected: int = 0
     vehicle_arriving: int = 0
     vehicle_leaving: int = 0
+    obstruction_state: int = 0
     observed: set[str] = field(default_factory=set)
     used_types: dict[str, set[str]] = field(default_factory=dict)
 
@@ -87,6 +88,10 @@ def subscribe_vehicle_leaving() -> None:
     _get_data().vehicle_leaving += 1
 
 
+def subscribe_obstruction_state() -> None:
+    _get_data().obstruction_state += 1
+
+
 # The hub state each published sensor type subscribes to
 OBSERVED_BY_TYPE = {
     "openings": "openings",
@@ -103,7 +108,6 @@ OPTIONAL_OBSERVABLES = (
     *OBSERVED_BY_TYPE.values(),
     "light_state",
     "lock_state",
-    "obstruction_state",
     "motor_state",
     "button_state",
     "motion_state",
@@ -143,6 +147,7 @@ async def _emit_subscriber_defines():
     cg.add_define("RATGDO_MAX_VEHICLE_DETECTED_SUBSCRIBERS", data.vehicle_detected)
     cg.add_define("RATGDO_MAX_VEHICLE_ARRIVING_SUBSCRIBERS", data.vehicle_arriving)
     cg.add_define("RATGDO_MAX_VEHICLE_LEAVING_SUBSCRIBERS", data.vehicle_leaving)
+    cg.add_define("RATGDO_MAX_OBSTRUCTION_STATE_SUBSCRIBERS", data.obstruction_state)
     for name in OPTIONAL_OBSERVABLES:
         cg.add_define(f"RATGDO_{name.upper()}_OBSERVED", int(name in data.observed))
 
@@ -204,6 +209,21 @@ CONF_ENCODER_PIN_A = "encoder_pin_a"
 CONF_ENCODER_PIN_B = "encoder_pin_b"
 CONF_ENCODER_SENSOR = "encoder_sensor"
 
+CONF_TOGGLE_WHILE_CLOSING = "toggle_while_closing"
+CONF_TOGGLE_WHILE_OPENING = "toggle_while_opening"
+CONF_OBSTRUCTION_WHILE_CLOSING = "obstruction_while_closing"
+DryContactBehavior = ratgdo_ns.enum("DryContactBehavior", is_class=True)
+DRY_CONTACT_BEHAVIORS = {
+    "stop": DryContactBehavior.STOP,
+    "reverse": DryContactBehavior.REVERSE,
+}
+# toggle_while_closing turns the behavior settings on; the others require it
+DRY_CONTACT_BEHAVIOR_KEYS = (
+    CONF_TOGGLE_WHILE_CLOSING,
+    CONF_TOGGLE_WHILE_OPENING,
+    CONF_OBSTRUCTION_WHILE_CLOSING,
+)
+
 
 def validate_protocol(config):
     is_dry = config.get(CONF_PROTOCOL, None) == PROTOCOL_DRYCONTACT
@@ -242,6 +262,23 @@ def validate_protocol(config):
                 "encoder_sensor requires both encoder_pin_a and "
                 "encoder_pin_b to be defined in the ratgdo: config"
             )
+
+    has_behavior = any(key in config for key in DRY_CONTACT_BEHAVIOR_KEYS)
+    if has_behavior and (not is_dry or has_encoder):
+        raise cv.Invalid(
+            f"{', '.join(DRY_CONTACT_BEHAVIOR_KEYS)} require protocol drycontact "
+            "without encoder_sensor"
+        )
+    if has_behavior and CONF_TOGGLE_WHILE_CLOSING not in config:
+        raise cv.Invalid(
+            f"{', '.join(DRY_CONTACT_BEHAVIOR_KEYS[1:])} require "
+            f"{CONF_TOGGLE_WHILE_CLOSING}"
+        )
+    if has_behavior and config.get(CONF_DISCRETE_CONTROLS):
+        raise cv.Invalid(
+            f"{', '.join(DRY_CONTACT_BEHAVIOR_KEYS)} describe a single-button opener, "
+            f"not one with {CONF_DISCRETE_CONTROLS}"
+        )
 
     if not has_encoder and (
         CONF_ENCODER_PIN_A in config or CONF_ENCODER_PIN_B in config
@@ -350,6 +387,15 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ENCODER_PIN_A): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_ENCODER_PIN_B): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_ENCODER_SENSOR): cv.use_id(sensor.Sensor),
+            cv.Optional(CONF_TOGGLE_WHILE_CLOSING): cv.enum(
+                DRY_CONTACT_BEHAVIORS, lower=True
+            ),
+            cv.Optional(CONF_TOGGLE_WHILE_OPENING): cv.enum(
+                DRY_CONTACT_BEHAVIORS, lower=True
+            ),
+            cv.Optional(CONF_OBSTRUCTION_WHILE_CLOSING): cv.enum(
+                DRY_CONTACT_BEHAVIORS, lower=True
+            ),
             cv.Optional(CONF_UART_ID): cv.use_id(uart.UARTComponent),
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -503,3 +549,19 @@ async def to_code(config):
         cg.add(var.set_discrete_close_pin(pin))
     if config[CONF_DISCRETE_CONTROLS]:
         cg.add(var.set_discrete_controls(True))
+
+    if CONF_TOGGLE_WHILE_CLOSING in config:
+        cg.add(
+            var.set_dry_contact_toggle_behavior(
+                config.get(CONF_TOGGLE_WHILE_OPENING, DryContactBehavior.STOP),
+                config[CONF_TOGGLE_WHILE_CLOSING],
+            )
+        )
+        # DryContact::setup() subscribes to obstruction_state
+        subscribe_obstruction_state()
+        if CONF_OBSTRUCTION_WHILE_CLOSING in config:
+            cg.add(
+                var.set_dry_contact_obstruction_behavior(
+                    config[CONF_OBSTRUCTION_WHILE_CLOSING]
+                )
+            )

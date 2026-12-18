@@ -47,7 +47,17 @@ SECPLUS1_ONLY = {
     "dc_sp1_emulating",
 }
 SECPLUS2_ONLY = {"dc_sp2_status", "dc_sp2_line_busy", "dc_sp2_transmit"}
-DRYCONTACT_ONLY = {"dc_dry_open_limit", "dc_dry_close_limit", "dc_dry_discrete_pins"}
+DRYCONTACT_ONLY = {
+    "dc_dry_open_limit",
+    "dc_dry_close_limit",
+    "dc_dry_discrete_pins",
+    "dc_dry_toggle_behavior",
+    "dc_dry_obstruction_behavior",
+    "dc_dry_obstructed",
+}
+
+# DryContactBehavior values (ratgdo_state.h)
+DRY_CONTACT_BEHAVIOR = {"stop": 1, "reverse": 2}
 ENCODER_ONLY = {
     "dc_load_calibration",
     "dc_set_reverse",
@@ -136,6 +146,9 @@ def load(lib_path: Path, variant: str) -> ctypes.CDLL:
         "dc_dry_open_limit": ([h, ctypes.c_int], None),
         "dc_dry_close_limit": ([h, ctypes.c_int], None),
         "dc_dry_discrete_pins": ([h, ctypes.c_int], None),
+        "dc_dry_toggle_behavior": ([h, ctypes.c_int, ctypes.c_int], None),
+        "dc_dry_obstruction_behavior": ([h, ctypes.c_int], None),
+        "dc_dry_obstructed": ([h], None),
         "dc_load_calibration": ([h] + [ctypes.c_int] * 5, None),
         "dc_set_reverse": ([h, ctypes.c_int], None),
         "dc_reverse": ([h], ctypes.c_int),
@@ -343,6 +356,26 @@ class Door:
         """
         self.lib.dc_dry_discrete_pins(self.h, int(controls))
         return self
+
+    def toggle_behavior(self, while_opening: str, while_closing: str) -> Door:
+        """toggle_while_opening and toggle_while_closing: "stop" or "reverse"."""
+        self.lib.dc_dry_toggle_behavior(
+            self.h,
+            DRY_CONTACT_BEHAVIOR[while_opening],
+            DRY_CONTACT_BEHAVIOR[while_closing],
+        )
+        return self
+
+    def obstruction_behavior(self, while_closing: str) -> Door:
+        """obstruction_while_closing: "reverse" or "stop"."""
+        self.lib.dc_dry_obstruction_behavior(
+            self.h, DRY_CONTACT_BEHAVIOR[while_closing]
+        )
+        return self
+
+    def obstructed(self) -> Door:
+        """The obstruction sensor trips."""
+        return self._call(self.lib.dc_dry_obstructed)
 
     def recalculate(self) -> Door:
         return self._call(self.lib.dc_recalculate)

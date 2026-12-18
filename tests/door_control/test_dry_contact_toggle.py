@@ -1,0 +1,281 @@
+"""Dry contact without an encoder, with toggle behavior set (toggle_while_opening,
+toggle_while_closing, obstruction_while_closing): Open, Close and Stop are reached one press of
+the single button at a time, and the states the presses lead to are reported as they are sent."""
+
+from __future__ import annotations
+
+from .door import Door
+
+
+def press_times(d: Door, mark: int = 0) -> list[int]:
+    return [e.t for e in d.pins(mark) if e.text == "tx 1"]
+
+
+def opening(d: Door, opening: str = "stop", closing: str = "stop") -> Door:
+    """Toggle behavior set; the door left the close limit 3 s ago."""
+    return (
+        d.durations(10, 10)
+        .toggle_behavior(opening, closing)
+        .close_limit(True)
+        .close_limit(False)
+        .wait(3000)
+    )
+
+
+def closing(d: Door, opening: str = "stop", closing: str = "stop") -> Door:
+    """Toggle behavior set; the door left the open limit 3 s ago."""
+    return (
+        d.durations(10, 10)
+        .toggle_behavior(opening, closing)
+        .open_limit(True)
+        .open_limit(False)
+        .wait(3000)
+    )
+
+
+# A press that stops the door both ways (Genie screw drive)
+
+
+def test_close_while_opening_stops_then_reverses(dry: Door) -> None:
+    opening(dry)
+    m = dry.mark()
+    dry.close().wait(2000)
+    assert dry.actions(m) == ["TOGGLE", "TOGGLE"], dry.trace(m)
+    assert dry.states(m) == ["STOPPED", "CLOSING"], dry.trace(m)
+    t = press_times(dry, m)
+    assert t[1] - t[0] >= 600, dry.trace(m)
+
+
+def test_open_while_closing_stops_then_reverses(dry: Door) -> None:
+    closing(dry)
+    m = dry.mark()
+    dry.open().wait(2000)
+    assert dry.actions(m) == ["TOGGLE", "TOGGLE"], dry.trace(m)
+    assert dry.states(m) == ["STOPPED", "OPENING"], dry.trace(m)
+
+
+def test_stop_while_closing_is_one_press(dry: Door) -> None:
+    closing(dry)
+    m = dry.mark()
+    dry.stop().wait(2000)
+    assert dry.actions(m) == ["TOGGLE"], dry.trace(m)
+    assert dry.state == "STOPPED", dry.trace(m)
+
+
+def test_second_stop_sends_nothing(dry: Door) -> None:
+    closing(dry)
+    dry.stop().wait(2000)
+    m = dry.mark()
+    dry.stop().wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_open_after_a_stop_mid_open_takes_three_presses(dry: Door) -> None:
+    """A press on a stopped door reverses its last move: closing, stopped, then opening."""
+    opening(dry).stop().wait(2000)
+    m = dry.mark()
+    dry.open().wait(5000)
+    assert dry.actions(m) == ["TOGGLE"] * 3, dry.trace(m)
+    assert dry.states(m) == ["CLOSING", "STOPPED", "OPENING"], dry.trace(m)
+
+
+def test_open_at_the_close_limit_is_one_press_reported_by_the_switch(dry: Door) -> None:
+    dry.toggle_behavior("stop", "stop").close_limit(True)
+    m = dry.mark()
+    dry.open().wait(1000)
+    assert dry.actions(m) == ["OPEN"], dry.trace(m)
+    assert dry.states(m) == [], dry.trace(m)
+    dry.close_limit(False)
+    assert dry.state == "OPENING"
+
+
+def test_close_at_the_open_limit_without_obstruction_sensor_is_one_press(
+    dry: Door,
+) -> None:
+    dry.toggle_behavior("stop", "stop").open_limit(True)
+    m = dry.mark()
+    dry.close().wait(1000)
+    assert [p.text for p in dry.pins(m)] == ["tx 1", "tx 0"], dry.trace(m)
+
+
+def test_stop_between_presses_ends_the_sequence(dry: Door) -> None:
+    """Close while opening, then Stop before the second press: the door already reads STOPPED."""
+    opening(dry)
+    m = dry.mark()
+    dry.close().wait(100).stop().wait(2000)
+    assert dry.actions(m) == ["TOGGLE"], dry.trace(m)
+    assert dry.state == "STOPPED", dry.trace(m)
+
+
+def test_request_replans_from_a_limit_reached_after_a_press(dry: Door) -> None:
+    """Close while opening: the stop press goes out, then the open limit arrives anyway (the door
+    was nearly open). The Close goes on from OPEN with one press.
+    """
+    opening(dry)
+    m = dry.mark()
+    dry.close().wait(100).open_limit(True).wait(3000)
+    assert dry.actions(m) == ["TOGGLE", "CLOSE"], dry.trace(m)
+    t = press_times(dry, m)
+    assert t[1] - t[0] >= 600, dry.trace(m)
+
+
+def test_move_to_position_is_refused(dry: Door) -> None:
+    dry.toggle_behavior("stop", "stop").close_limit(True).durations(10, 10)
+    m = dry.mark()
+    dry.position(0.5).wait(3000)
+    assert dry.actions(m) == [], dry.trace(m)
+    assert dry.logs("Move to position is not available", m), dry.trace(m)
+
+
+# A press that reverses a closing door
+
+
+def test_stop_while_closing_reverses_then_stops(dry: Door) -> None:
+    closing(dry, "stop", "reverse")
+    m = dry.mark()
+    dry.stop().wait(2000)
+    assert dry.actions(m) == ["TOGGLE", "TOGGLE"], dry.trace(m)
+    assert dry.states(m) == ["OPENING", "STOPPED"], dry.trace(m)
+
+
+def test_open_while_closing_is_one_reversing_press(dry: Door) -> None:
+    closing(dry, "stop", "reverse")
+    m = dry.mark()
+    dry.open().wait(2000)
+    assert dry.actions(m) == ["TOGGLE"], dry.trace(m)
+    assert dry.state == "OPENING", dry.trace(m)
+
+
+def test_close_while_opening_on_a_reversing_opener_is_one_press(dry: Door) -> None:
+    opening(dry, "reverse", "reverse")
+    m = dry.mark()
+    dry.close().wait(2000)
+    assert dry.actions(m) == ["TOGGLE"], dry.trace(m)
+    assert dry.state == "CLOSING", dry.trace(m)
+
+
+def test_stop_that_toggles_cannot_reach_waits_for_the_limit(dry: Door) -> None:
+    """A gate that reverses on every press cannot be stopped mid-travel: Stop waits for a limit."""
+    closing(dry, "reverse", "reverse")
+    m = dry.mark()
+    dry.stop().wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+    assert dry.logs("waiting for the limit", m), dry.trace(m)
+    dry.close_limit(True).wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+    assert dry.state == "CLOSED"
+
+
+# Closing delay: only a press that starts the door closing waits
+
+
+def test_close_at_the_open_limit_waits_out_the_closing_delay(dry_delay: Door) -> None:
+    dry_delay.toggle_behavior("stop", "stop").closing_delay(3).open_limit(True)
+    start = dry_delay.now
+    m = dry_delay.mark()
+    dry_delay.close().wait(2900)
+    assert dry_delay.actions(m) == [], dry_delay.trace(m)
+    dry_delay.wait(200)
+    assert press_times(dry_delay, m) == [start + 3000], dry_delay.trace(m)
+
+
+def test_close_while_opening_delays_only_the_closing_press(dry_delay: Door) -> None:
+    opening(dry_delay).closing_delay(3)
+    start = dry_delay.now
+    m = dry_delay.mark()
+    dry_delay.close().wait(5000)
+    t = press_times(dry_delay, m)
+    assert len(t) == 2, dry_delay.trace(m)
+    assert t[0] == start, dry_delay.trace(m)  # the stop press at once
+    assert t[1] - t[0] >= 3000, dry_delay.trace(m)  # the closing press after the delay
+    assert dry_delay.state == "CLOSING", dry_delay.trace(m)
+
+
+def test_stop_while_closing_is_not_delayed(dry_delay: Door) -> None:
+    closing(dry_delay).closing_delay(3)
+    start = dry_delay.now
+    m = dry_delay.mark()
+    dry_delay.stop().wait(1000)
+    assert press_times(dry_delay, m) == [start], dry_delay.trace(m)
+
+
+def test_stop_during_the_closing_delay_sends_nothing(dry_delay: Door) -> None:
+    dry_delay.toggle_behavior("stop", "stop").closing_delay(3).open_limit(True)
+    m = dry_delay.mark()
+    dry_delay.close().wait(1000).stop().wait(5000)
+    assert dry_delay.actions(m) == [], dry_delay.trace(m)
+
+
+def test_toggle_during_the_closing_delay_calls_it_off(dry_delay: Door) -> None:
+    dry_delay.toggle_behavior("stop", "stop").closing_delay(3).open_limit(True)
+    m = dry_delay.mark()
+    dry_delay.close().wait(1000).toggle().wait(5000)
+    assert dry_delay.actions(m) == [], dry_delay.trace(m)
+
+
+def test_open_during_the_closing_delay_replans(dry_delay: Door) -> None:
+    """Close while opening, then Open while the closing press waits: no closing press goes out."""
+    opening(dry_delay).closing_delay(3)
+    m = dry_delay.mark()
+    dry_delay.close().wait(1000).open().wait(5000)
+    assert dry_delay.states(m)[0] == "STOPPED", dry_delay.trace(m)
+    assert dry_delay.state == "OPENING", dry_delay.trace(m)
+
+
+# Toggle
+
+
+def test_toggle_reports_where_the_press_leads(dry: Door) -> None:
+    closing(dry, "stop", "reverse")
+    m = dry.mark()
+    dry.toggle().wait(100)
+    assert dry.actions(m) == ["TOGGLE"], dry.trace(m)
+    assert dry.state == "OPENING", dry.trace(m)
+
+
+def test_toggle_drops_a_request_in_progress(dry: Door) -> None:
+    opening(dry)
+    m = dry.mark()
+    dry.close().wait(100).toggle().wait(3000)
+    assert dry.actions(m) == ["TOGGLE", "TOGGLE"], dry.trace(m)
+    assert dry.logs("Toggle pressed, dropping CLOSE", m), dry.trace(m)
+
+
+# Obstruction while closing
+
+
+def test_obstruction_while_closing_reads_opening(dry: Door) -> None:
+    closing(dry)
+    m = dry.mark()
+    dry.obstructed()
+    assert dry.state == "OPENING", dry.trace(m)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_obstruction_while_closing_stop(dry: Door) -> None:
+    closing(dry).obstruction_behavior("stop")
+    dry.obstructed()
+    assert dry.state == "STOPPED"
+
+
+def test_obstruction_while_opening_is_ignored(dry: Door) -> None:
+    opening(dry)
+    dry.obstructed()
+    assert dry.state == "OPENING"
+
+
+def test_obstruction_drops_a_request_in_progress(dry: Door) -> None:
+    """A Stop waiting for the limit on a reversing gate ends when the beam reverses the door."""
+    closing(dry, "reverse", "reverse").stop().wait(100)
+    m = dry.mark()
+    dry.obstructed().wait(2000)
+    assert dry.logs("Obstruction, dropping STOP", m), dry.trace(m)
+    assert dry.state == "OPENING", dry.trace(m)
+    dry.open_limit(True).wait(2000)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_obstruction_without_toggle_behavior_changes_nothing(dry: Door) -> None:
+    dry.open_limit(True).open_limit(False).wait(3000)
+    dry.obstructed()
+    assert dry.state == "CLOSING"

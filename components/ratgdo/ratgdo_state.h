@@ -26,6 +26,14 @@ ENUM(DoorState, uint8_t,
     (OPENING, 4),
     (CLOSING, 5))
 
+// What one press of a single-button dry contact opener does to a moving door (toggle_while_opening,
+// toggle_while_closing), or what the opener does by itself when the obstruction sensor trips while
+// closing (obstruction_while_closing). UNSET: toggle behavior not configured
+ENUM(DryContactBehavior, uint8_t,
+    (UNSET, 0),
+    (STOP, 1),
+    (REVERSE, 2))
+
 ENUM(DoorActionDelayed, uint8_t,
     (NO, 0),
     (YES, 1))

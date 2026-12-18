@@ -33,7 +33,8 @@
 #include "ratgdo_state.h"
 
 // Each protocol class provides setup, loop, dump_config, on_shutdown, sync, the light, lock and door
-// actions, call, and the dry contact setters (set_*_limit, set_discrete_*_pin), empty where unused.
+// actions, call, and the dry contact setters (set_*_limit, set_discrete_*_pin, set_toggle_behavior,
+// set_obstruction_behavior), empty where unused.
 #if defined(PROTOCOL_SECPLUSV2)
 #include "secplus2.h"
 namespace esphome::ratgdo {
@@ -84,6 +85,9 @@ using ProtocolImpl = dry_contact::DryContact;
 #endif
 #ifndef RATGDO_MAX_VEHICLE_LEAVING_SUBSCRIBERS
 #error "RATGDO_MAX_VEHICLE_LEAVING_SUBSCRIBERS must be defined by codegen"
+#endif
+#ifndef RATGDO_MAX_OBSTRUCTION_STATE_SUBSCRIBERS
+#error "RATGDO_MAX_OBSTRUCTION_STATE_SUBSCRIBERS must be defined by codegen"
 #endif
 
 namespace esphome::uart {
@@ -190,7 +194,7 @@ public:
 
     single_observable<LightState, RATGDO_LIGHT_STATE_OBSERVED> light_state { LightState::UNKNOWN };
     single_observable<LockState, RATGDO_LOCK_STATE_OBSERVED> lock_state { LockState::UNKNOWN };
-    single_observable<ObstructionState, RATGDO_OBSTRUCTION_STATE_OBSERVED> obstruction_state { ObstructionState::UNKNOWN };
+    observable<ObstructionState, RATGDO_MAX_OBSTRUCTION_STATE_SUBSCRIBERS> obstruction_state { ObstructionState::UNKNOWN };
     single_observable<MotorState, RATGDO_MOTOR_STATE_OBSERVED> motor_state { MotorState::UNKNOWN };
     single_observable<ButtonState, RATGDO_BUTTON_STATE_OBSERVED> button_state { ButtonState::UNKNOWN };
     single_observable<MotionState, RATGDO_MOTION_STATE_OBSERVED> motion_state { MotionState::UNKNOWN };
@@ -218,6 +222,14 @@ public:
     void set_discrete_open_pin(InternalGPIOPin* pin) { this->protocol_.set_discrete_open_pin(pin); }
     void set_discrete_close_pin(InternalGPIOPin* pin) { this->protocol_.set_discrete_close_pin(pin); }
     void set_discrete_controls(bool discrete) { this->protocol_.set_discrete_controls(discrete); }
+    void set_dry_contact_toggle_behavior(DryContactBehavior while_opening, DryContactBehavior while_closing)
+    {
+        this->protocol_.set_toggle_behavior(while_opening, while_closing);
+    }
+    void set_dry_contact_obstruction_behavior(DryContactBehavior while_closing)
+    {
+        this->protocol_.set_obstruction_behavior(while_closing);
+    }
 
 #ifdef RATGDO_USE_ENCODER
     // encoder methods
@@ -343,6 +355,7 @@ public:
     void sync();
 
     using Component::cancel_interval;
+    using Component::cancel_timeout;
     using Component::set_interval;
     using Component::set_timeout;
 
@@ -580,6 +593,7 @@ namespace scheduler_ids {
         TIMEOUT_DOOR_PENDING_EXPIRY, // DoorControl; Secplus1 has TIMEOUT_DOOR_STATE_EXPIRY
         TIMEOUT_DIR_CORRECTION, // the wrong-direction correction's STOP
         TIMEOUT_DOOR_MOVING_EXPIRY, // Secplus1's door_moving (#723)
+        TIMEOUT_DRY_CONTACT_STEP, // DryContactDoor's toggle sequence
     };
 } // namespace scheduler_ids
 
