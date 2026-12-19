@@ -223,6 +223,9 @@ namespace ratgdo {
         bool discrete_controls_ { false };
         dry_contact::ToggleSequence toggle_ { };
         DoorState door_state_ { DoorState::UNKNOWN };
+        float pulse_average_ { 0 };
+        float pulse_sum_ { 0 };
+        uint8_t pulse_checks_ { 0 };
         struct {
             uint8_t open_limit_reached : 1;
             uint8_t last_open_limit : 1;
@@ -687,6 +690,11 @@ void dc_dry_obstruction_behavior(FakeHost* h, int while_closing)
 }
 // The obstruction sensor tripped, as DryContact's obstruction_state subscription passes it on
 void dc_dry_obstructed(FakeHost* h) { h->protocol_.obstructed(); }
+// An obstruction check of an awake sensor, as obstruction_loop() passes it on
+int dc_dry_beam_break(FakeHost* h, uint32_t pulses, uint32_t elapsed_ms, int awake)
+{
+    return h->protocol_.beam_break(pulses, elapsed_ms, awake);
+}
 #endif
 
 #ifdef RATGDO_USE_ENCODER
