@@ -346,7 +346,9 @@ void DryContactDoor<Host>::on_resolved(DoorState state)
 }
 
 // The opener reverses or stops a closing door by itself when the obstruction sensor trips, and
-// ignores the sensor while opening
+// ignores the sensor while opening. A press holds the button line, which on some openers also
+// carries the beam signal: what the sensor reads during a press and the checks just after it is
+// the press, not an obstruction
 template <typename Host>
 void DryContactDoor<Host>::obstructed()
 {
@@ -354,6 +356,10 @@ void DryContactDoor<Host>::obstructed()
         return;
     }
     auto& t = this->host_()->toggle_;
+    if (static_cast<int32_t>(t.next_press_ms - millis()) > 0) {
+        ESP_LOGD(TAG, "Obstruction during a press, ignored");
+        return;
+    }
     if (t.request != DoorAction::UNKNOWN) {
         ESP_LOGD(TAG, "Obstruction, dropping %s", LOG_STR_ARG(DoorAction_to_string(t.request)));
         this->cancel_request();

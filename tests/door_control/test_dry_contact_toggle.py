@@ -4,7 +4,10 @@ the single button at a time, and the states the presses lead to are reported as 
 
 from __future__ import annotations
 
+import pytest
+
 from .door import Door
+from .genie import Genie
 
 
 def press_times(d: Door, mark: int = 0) -> list[int]:
@@ -279,3 +282,70 @@ def test_obstruction_without_toggle_behavior_changes_nothing(dry: Door) -> None:
     dry.open_limit(True).open_limit(False).wait(3000)
     dry.obstructed()
     assert dry.state == "CLOSING"
+
+
+# On a Genie model: where the door physically ends up must match what is reported
+
+
+def genie(d: Door, at: str, shared_beam: bool) -> Genie:
+    d.durations(10, 10).toggle_behavior("stop", "stop")
+    return Genie(d, at=at, shared_beam=shared_beam)
+
+
+@pytest.mark.parametrize("shared_beam", [False, True])
+@pytest.mark.parametrize(
+    ("at", "first", "then"),
+    [
+        ("CLOSED", "open", "open"),  # stop mid-open, Open: three presses
+        ("CLOSED", "open", "close"),  # stop mid-open, Close: one press
+        ("OPEN", "close", "open"),  # stop mid-close, Open: one press
+        ("OPEN", "close", "close"),  # stop mid-close, Close: three presses
+    ],
+)
+def test_command_after_a_stop_reaches_its_limit(
+    dry: Door, at: str, first: str, then: str, shared_beam: bool
+) -> None:
+    g = genie(dry, at, shared_beam)
+    getattr(dry, first)()
+    g.run(4000)
+    dry.stop()
+    g.run(3000)
+    m = dry.mark()
+    getattr(dry, then)()
+    g.run(15000)
+    want = "OPEN" if then == "open" else "CLOSED"
+    assert g.physical == want, dry.trace(m)
+    assert dry.state == want, dry.trace(m)
+
+
+@pytest.mark.parametrize("then", ["open", "close"])
+def test_command_after_a_stop_with_closing_delay(dry_delay: Door, then: str) -> None:
+    g = genie(dry_delay.closing_delay(3), "CLOSED", True)
+    dry_delay.open()
+    g.run(4000)
+    dry_delay.stop()
+    g.run(3000)
+    m = dry_delay.mark()
+    getattr(dry_delay, then)()
+    g.run(18000)
+    want = "OPEN" if then == "open" else "CLOSED"
+    assert g.physical == want, dry_delay.trace(m)
+    assert dry_delay.state == want, dry_delay.trace(m)
+
+
+def test_obstruction_read_during_a_press_is_ignored(dry: Door) -> None:
+    """A press holds the button line; on a shared beam line the sensor reads a break."""
+    g = genie(dry, "OPEN", True)
+    m = dry.mark()
+    dry.close()
+    g.run(2000)
+    assert dry.logs("Obstruction during a press, ignored", m), dry.trace(m)
+    assert dry.state == "CLOSING", dry.trace(m)
+
+
+def test_obstruction_after_the_press_still_reads_opening(dry: Door) -> None:
+    g = genie(dry, "OPEN", True)
+    dry.close()
+    g.run(1000)
+    dry.obstructed()
+    assert dry.state == "OPENING"
