@@ -430,10 +430,10 @@ def test_close_after_a_settled_stop_mid_close_holds_back_only_the_closing_press(
         "6500 tx 0",
         "9000 tx 1",
         "9500 tx 0",
-        "9600 tx 1",
-        "10100 tx 0",
-        "14600 tx 1",
-        "15100 tx 0",
+        "9550 tx 1",
+        "10050 tx 0",
+        "14550 tx 1",
+        "15050 tx 0",
     ], dry_delay.trace(m)
 
 
@@ -644,6 +644,39 @@ def test_obstruction_with_an_encoder_cancels_the_position_stop(dc: Door) -> None
     assert dc.actions(m) == ["CLOSE"], dc.trace(m)
 
 
+def test_obstruction_after_the_encoder_counts_the_reversal_is_not_corrected(
+    dc: Door,
+) -> None:
+    """A sensor slow to report: the encoder has already counted the reversal and armed the
+    wrong-way correction, which the late obstruction cancels, so the door runs up to OPEN.
+    """
+    dc.obstruction_sensor().calibrated(at=50)
+    m = dc.mark()
+    dc.close().steps(4, -1, 300).wait(300).steps(3, +1, 150)
+    assert dc.logs("Wrong direction detected (wanted close, got opening)", m), dc.trace(
+        m
+    )
+    dc.obstruction().wait(150).steps(45, +1, 150)
+    for gap in (300, 500, 800, 1300, 2000, 2600):
+        dc.wait(gap - 1).steps(1, +1)
+    dc.wait(6000)
+    assert dc.actions(m) == ["CLOSE"], dc.trace(m)
+    assert dc.state == "OPEN", dc.trace(m)
+
+
+def test_obstruction_while_opening_with_an_encoder_changes_nothing(dc: Door) -> None:
+    """Only a closing door reverses: an Open runs on to OPEN through an obstruction."""
+    dc.obstruction_sensor().calibrated(at=50)
+    m = dc.mark()
+    dc.open().steps(10, +1, 150)
+    dc.obstruction().wait(150).steps(34, +1, 150)
+    for gap in (300, 500, 800, 1300, 2000, 2600):
+        dc.wait(gap - 1).steps(1, +1)
+    dc.wait(6000)
+    assert dc.actions(m) == ["OPEN"], dc.trace(m)
+    assert dc.states(m) == ["OPENING", "OPEN"], dc.trace(m)
+
+
 @pytest.mark.parametrize(
     ("command", "action"), [("open", "OPEN"), ("toggle", "TOGGLE")]
 )
@@ -680,8 +713,8 @@ def test_open_after_a_settled_stop_mid_open_is_two_presses_when_stop_reverses_wh
         "4500 tx 0",
         "7000 tx 1",
         "7500 tx 0",
-        "7600 tx 1",
-        "8100 tx 0",
+        "7550 tx 1",
+        "8050 tx 0",
     ], dry.trace(m)
 
 
@@ -746,8 +779,8 @@ def test_open_after_a_settled_stop_mid_open_is_not_held_back_by_the_closing_dela
     assert pulses(dry_delay, m) == [
         "7000 tx 1",
         "7500 tx 0",
-        "7600 tx 1",
-        "8100 tx 0",
+        "7550 tx 1",
+        "8050 tx 0",
     ], dry_delay.trace(m)
 
 
@@ -765,8 +798,25 @@ def test_close_after_a_held_toggle_replaces_it(dry_delay: Door) -> None:
     assert pulses(dry_delay, m) == [
         "8000 tx 1",
         "8500 tx 0",
-        "8600 tx 1",
-        "9100 tx 0",
-        "13600 tx 1",
-        "14100 tx 0",
+        "8550 tx 1",
+        "9050 tx 0",
+        "13550 tx 1",
+        "14050 tx 0",
     ], dry_delay.trace(m)
+
+
+def test_position_whose_stop_reverses_a_timed_move_calls_off_its_stop(
+    dry: Door,
+) -> None:
+    """With Stop reverses while closing on, a new position request during a timed close sends a
+    Stop that reverses the door; the first move's timer goes with it (the new state calls off the
+    position callbacks), so no second Stop interrupts the reversed door when its deadline passes.
+    """
+    dry.durations(10, 10).stop_reverses_while_closing().open_limit(True)
+    m = dry.mark()
+    dry.position(0.2).open_limit(False).wait(
+        2000
+    )  # closing, the Stop for 0.2 due at 8 s
+    dry.position(0.5).wait(10000)
+    assert dry.actions(m) == ["CLOSE", "STOP"], dry.trace(m)
+    assert dry.states(m) == ["CLOSING", "OPENING"], dry.trace(m)

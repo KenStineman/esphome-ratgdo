@@ -73,7 +73,9 @@ bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool
         this->clear_low_run_();
         return false;
     }
-    const bool closing = *this->parent_()->door_state == DoorState::CLOSING;
+    // A reported beam break holds until a check reads clear, though its report turned the door to
+    // OPENING
+    const bool closing = this->closing_() || (this->low_history_ & 1);
     if (!closing) {
         this->clear_low_run_();
     }
@@ -119,7 +121,7 @@ bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool
 template <typename Host>
 void DryContactDoor<Host>::on_obstruction_state(ObstructionState state)
 {
-    if (state == ObstructionState::OBSTRUCTED && *this->parent_()->door_state == DoorState::CLOSING) {
+    if (state == ObstructionState::OBSTRUCTED && this->closing_()) {
         this->parent_()->opener_reversed();
 #ifndef RATGDO_USE_ENCODER
         // The limit switches only report the ends of travel: the reversal is reported here. An

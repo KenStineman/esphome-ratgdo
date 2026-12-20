@@ -35,6 +35,8 @@
 #include "ratgdo_state.h"
 #ifdef PROTOCOL_SECPLUSV1
 #include "secplus1_door.h"
+#include "secplus1_transmit.h"
+#include <queue>
 #endif
 #ifdef PROTOCOL_DRYCONTACT
 #include "dry_contact_door.h"
@@ -170,10 +172,13 @@ namespace ratgdo {
         void cancel_timeout(FakeHost* host, uint32_t id);
     };
 
-    // Secplus1 with the members its door sequencing, command handling and wall panel emulation
-    // use; the UART is a recorder, and nothing waits in the transmit queue
-    struct FakeProtocol : public secplus1::Secplus1Door<FakeProtocol> {
+    // Secplus1 with the members its door sequencing, command handling, wall panel emulation and
+    // transmit queue use; the UART is a recorder
+    struct FakeProtocol : public secplus1::Secplus1Door<FakeProtocol>, public secplus1::Secplus1Transmit<FakeProtocol> {
         friend class secplus1::Secplus1Door<FakeProtocol>;
+        friend class secplus1::Secplus1Transmit<FakeProtocol>;
+        using secplus1::Secplus1Transmit<FakeProtocol>::toggle_lock;
+        using secplus1::Secplus1Transmit<FakeProtocol>::transmit_if_due;
         using secplus1::Secplus1Door<FakeProtocol>::door_status_received;
         using secplus1::Secplus1Door<FakeProtocol>::handle_command;
 
@@ -197,18 +202,27 @@ namespace ratgdo {
             uint8_t is_0x37_panel : 1;
         } flags_ { };
 
-        std::optional<secplus1::CommandType> pending_tx() { return { }; }
-        bool do_transmit_if_pending() { return false; }
-        // A byte written to the bus
-        void transmit_byte(uint32_t value) { event("sent %02X", value); }
+        uint32_t last_rx_ { 0 };
+        uint32_t last_tx_ { 0 };
+        std::priority_queue<secplus1::TxCommand, std::vector<secplus1::TxCommand>, secplus1::FirstToSend> pending_tx_;
 
-        void enqueue_transmit(secplus1::CommandType cmd, uint32_t time = 0)
+        // A byte written to the bus
+        void transmit_byte(uint32_t value)
         {
-            if (time != 0) {
-                event("tx %s in %u", secplus1::CommandType_to_string(cmd), time - g_now);
-            } else {
-                event("tx %s", secplus1::CommandType_to_string(cmd));
-            }
+            event("sent %02X", value);
+            this->last_tx_ = millis();
+        }
+
+        // Each byte queued is an event, then it goes to the real queue
+        void enqueue_transmit(secplus1::CommandType cmd)
+        {
+            event("tx %s", secplus1::CommandType_to_string(cmd));
+            secplus1::Secplus1Transmit<FakeProtocol>::enqueue_transmit(cmd);
+        }
+        void enqueue_transmit(secplus1::CommandType cmd, uint32_t time)
+        {
+            event("tx %s in %u", secplus1::CommandType_to_string(cmd), time - g_now);
+            secplus1::Secplus1Transmit<FakeProtocol>::enqueue_transmit(cmd, time);
         }
     };
 #elif defined(PROTOCOL_DRYCONTACT)
@@ -529,6 +543,31 @@ namespace ratgdo {
             g_now = target;
         }
 
+        // A main loop late by ms: the clock jumps, then every timer due by then runs at that late
+        // time, in the order they were due, as ESPHome's scheduler runs them once the loop is back
+        void stall(uint32_t ms)
+        {
+            g_now += ms;
+            for (;;) {
+                auto next = std::min_element(this->timers_.begin(), this->timers_.end(),
+                    [](const Timer& a, const Timer& b) { return std::tie(a.due, a.seq) < std::tie(b.due, b.seq); });
+                if (next == this->timers_.end() || next->due > g_now) {
+                    break;
+                }
+                if (next->period != 0) {
+                    next->due += next->period;
+                    next->seq = this->seq_++;
+                    auto fn = next->fn;
+                    fn();
+                    continue;
+                }
+                Timer t = std::move(*next);
+                this->timers_.erase(next);
+                event("timer %s", timer_name(t.id));
+                t.fn();
+            }
+        }
+
         // The other states a Security+ 2.0 STATUS packet carries
         using DoorControl<FakeHost>::received;
         void received(LightState s)
@@ -703,8 +742,12 @@ template class Secplus2Door<FakeProtocol>;
 #define RATGDO_SECPLUS1_DOOR_IMPL
 #include "secplus1_door_impl.h"
 
+#define RATGDO_SECPLUS1_TRANSMIT_IMPL
+#include "secplus1_transmit_impl.h"
+
 namespace esphome::ratgdo::secplus1 {
 template class Secplus1Door<FakeProtocol>;
+template class Secplus1Transmit<FakeProtocol>;
 }
 #endif
 
@@ -732,6 +775,18 @@ const char* dc_events()
 
 uint32_t dc_now() { return esphome::g_now; }
 void dc_advance(FakeHost* h, uint32_t ms) { h->advance(ms); }
+void dc_stall(FakeHost* h, uint32_t ms) { h->stall(ms); }
+// Sets the clock, for a test near the millis() rollover; the timers are not moved, so set it
+// before any are queued. On Security+ 1.0 the last byte read and sent move with it, to 1 s
+// before, as on a bus that has been running
+void dc_set_now(FakeHost* h, uint32_t now)
+{
+    esphome::g_now = now;
+#ifdef PROTOCOL_SECPLUSV1
+    h->protocol_.last_rx_ = now - 1000;
+    h->protocol_.last_tx_ = now - 1000;
+#endif
+}
 int dc_timer_pending(FakeHost* h, const char* name) { return h->timer_pending(name); }
 
 // DoorState names by value, so Python does not copy the enum order
@@ -802,6 +857,17 @@ void dc_sp1_start_wall_panel_search(FakeHost* h) { h->protocol_.start_wall_panel
 int dc_sp1_emulating(FakeHost* h)
 {
     return h->protocol_.wall_panel_emulation_state_ == esphome::ratgdo::secplus1::WallPanelEmulationState::RUNNING;
+}
+// Secplus1::toggle_lock(), what lock_action() calls to change the lock
+void dc_sp1_toggle_lock(FakeHost* h) { h->protocol_.toggle_lock(); }
+// ms of Secplus1::loop() with no bytes read: each millisecond it sends the earliest due byte if one
+// may go out, then time moves on
+void dc_sp1_run(FakeHost* h, uint32_t ms)
+{
+    for (uint32_t i = 0; i < ms; i++) {
+        h->protocol_.transmit_if_due();
+        h->advance(1);
+    }
 }
 #endif
 
