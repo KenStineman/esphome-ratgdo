@@ -461,6 +461,11 @@ protected:
         uint8_t enc_dir_known : 1; // reverse_encoder learned from a move, now or before the boot
 #endif
 #endif
+#if defined(PROTOCOL_DRYCONTACT) && !defined(RATGDO_USE_ENCODER)
+        // Stop reverses while closing: a Stop, or any press, while closing reverses the door
+        // instead of stopping it. Default off; the planned configuration switch makes it settable
+        uint8_t stop_reverses_while_closing : 1;
+#endif
     } flags_ { 0 };
 
     // What DoorControl waits for after it sent a STOP (door_control.h)
@@ -606,6 +611,7 @@ namespace scheduler_ids {
         TIMEOUT_DOOR_MOVING_EXPIRY, // Secplus1's door_moving (#723)
         TIMEOUT_DOOR_CONFIRM_STATE, // Security+ 2.0: reads an OPEN or CLOSED the opener did not report
         TIMEOUT_TTC_QUERY, // Secplus2's TTC state queries: at sync, and a hold request's
+        TIMEOUT_COMMAND_RERUN, // DoorControl: a single-button Open or Close run again after a reversing press
     };
 } // namespace scheduler_ids
 

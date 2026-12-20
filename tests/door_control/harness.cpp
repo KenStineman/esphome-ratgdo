@@ -116,6 +116,7 @@ namespace ratgdo {
             TIMEOUT_ENCODER_STOPPED,
             TIMEOUT_DOOR_PENDING_EXPIRY,
             TIMEOUT_DIR_CORRECTION,
+            TIMEOUT_COMMAND_RERUN,
             INTERVAL_POSITION_SYNC,
             TIMEOUT_WALL_PANEL_EMULATION,
             TIMEOUT_DOOR_CONFIRM_STATE,
@@ -146,6 +147,8 @@ namespace ratgdo {
             return "door_control_expiry";
         case TIMEOUT_DIR_CORRECTION:
             return "dir_correction";
+        case TIMEOUT_COMMAND_RERUN:
+            return "command_rerun";
         case INTERVAL_POSITION_SYNC:
             return "position_sync";
         case TIMEOUT_WALL_PANEL_EMULATION:
@@ -421,6 +424,9 @@ namespace ratgdo {
 #ifdef PROTOCOL_SECPLUSV2
             uint8_t enc_dir_known : 1;
 #endif
+#endif
+#if defined(PROTOCOL_DRYCONTACT) && !defined(RATGDO_USE_ENCODER)
+            uint8_t stop_reverses_while_closing : 1;
 #endif
         } flags_ { 0 };
 
@@ -991,6 +997,13 @@ void dc_dry_discrete_pins(FakeHost* h, int controls)
     h->protocol_.discrete_open_pin_ = &h->protocol_.open_pin;
     h->protocol_.discrete_close_pin_ = &h->protocol_.close_pin;
     h->protocol_.discrete_controls_ = controls != 0; // wired to the opener's Open and Close terminals
+}
+// Stop reverses while closing: a press while closing reverses the door
+void dc_dry_stop_reverses_while_closing(FakeHost* h, int on)
+{
+#ifndef RATGDO_USE_ENCODER
+    h->flags_.stop_reverses_while_closing = on != 0;
+#endif
 }
 // An obstruction check, as obstruction_loop() passes it on
 int dc_dry_beam_break(FakeHost* h, uint32_t pulses, uint32_t elapsed_ms, int awake)

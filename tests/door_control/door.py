@@ -87,6 +87,7 @@ DRYCONTACT_ONLY = {
     "dc_dry_close_limit",
     "dc_dry_obstruction",
     "dc_dry_discrete_pins",
+    "dc_dry_stop_reverses_while_closing",
     "dc_dry_beam_break",
     "dc_dry_const",
 }
@@ -230,6 +231,7 @@ def load(lib_path: Path, variant: str) -> ctypes.CDLL:
         "dc_dry_close_limit": ([h, ctypes.c_int], None),
         "dc_dry_obstruction": ([h, ctypes.c_int], None),
         "dc_dry_discrete_pins": ([h, ctypes.c_int], None),
+        "dc_dry_stop_reverses_while_closing": ([h, ctypes.c_int], None),
         "dc_dry_const": ([ctypes.c_char_p], ctypes.c_int),
         "dc_dry_beam_break": (
             [h, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int],
@@ -569,6 +571,13 @@ class Door:
         every shipped config.
         """
         self.lib.dc_dry_discrete_pins(self.h, int(controls))
+        return self
+
+    def stop_reverses_while_closing(self, on: bool = True) -> Door:
+        """Stop reverses while closing (a planned configuration switch): a press while closing
+        reverses the door.
+        """
+        self.lib.dc_dry_stop_reverses_while_closing(self.h, int(on))
         return self
 
     def recalculate(self) -> Door:
