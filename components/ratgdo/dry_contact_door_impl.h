@@ -19,6 +19,7 @@ void DryContactDoor<Host>::set_open_limit(bool state)
     this->host_()->limits_.last_open_limit = this->host_()->limits_.open_limit_reached;
     this->host_()->limits_.last_close_limit = false;
     this->host_()->limits_.open_limit_reached = state;
+    this->drop_waiting_stop_(state);
     this->send_door_state();
 }
 
@@ -29,6 +30,7 @@ void DryContactDoor<Host>::set_close_limit(bool state)
     this->host_()->limits_.last_close_limit = this->host_()->limits_.close_limit_reached;
     this->host_()->limits_.last_open_limit = false;
     this->host_()->limits_.close_limit_reached = state;
+    this->drop_waiting_stop_(state);
     this->send_door_state();
 }
 
@@ -64,7 +66,9 @@ void DryContactDoor<Host>::send_door_state()
 // that slows down just before a close reads as a beam break for SLOWER_SENSOR_CHECKS (about 1 s),
 // then its rate is taken from those checks alone. A partial blockage held that long looks the same and
 // is learned too, so its report clears after about 1 s, but never as a rate so low that no later
-// check could read as a beam break: those runs keep reading as one.
+// check could read as a beam break: those runs keep reading as one. A reported beam break holds
+// through its reversal's OPENING checks until one reads clear, and a sensor that slowed down
+// during the close is learned at rest.
 template <typename Host>
 bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool awake)
 {
@@ -73,9 +77,10 @@ bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool
         this->clear_low_run_();
         return false;
     }
-    // A reported beam break holds until a check reads clear, though its report turned the door to
-    // OPENING
-    const bool closing = this->closing_() || (this->low_history_ & 1);
+    // A reported beam break holds while its reversal reads OPENING, until a check reads clear. Not
+    // at rest: a sensor too slow to learn while closing is learned there
+    const bool closing = this->closing_()
+        || ((this->low_history_ & 1) && *this->parent_()->door_state == DoorState::OPENING);
     if (!closing) {
         this->clear_low_run_();
     }
@@ -122,6 +127,9 @@ template <typename Host>
 void DryContactDoor<Host>::on_obstruction_state(ObstructionState state)
 {
     if (state == ObstructionState::OBSTRUCTED && this->closing_()) {
+        // A press waiting for the one before it to release would halt the reversal; the press
+        // that holds the line still releases
+        this->waiting_ = DoorAction::UNKNOWN;
         this->parent_()->opener_reversed();
 #ifndef RATGDO_USE_ENCODER
         // The limit switches only report the ends of travel: the reversal is reported here. An
@@ -159,26 +167,47 @@ void DryContactDoor<Host>::door_action(DoorAction action)
     }
 #endif
 
+    if (this->pressed_ != DoorAction::UNKNOWN) {
+        // A press holds the line, or released it too recently for the opener to count another:
+        // this one goes out after it, replacing any still waiting (the last press wins)
+        ESP_LOGD(TAG, "Door action %s waits for the previous press to release", LOG_STR_ARG(DoorAction_to_string(action)));
+        this->waiting_ = action;
+        return;
+    }
+
     ESP_LOG1(TAG, "Door action: %s", LOG_STR_ARG(DoorAction_to_string(action)));
+    this->press_(action);
+}
 
-    if (action == DoorAction::OPEN && this->host_()->discrete_open_pin_ != nullptr) {
-        this->host_()->discrete_open_pin_->digital_write(1);
-        this->parent_()->set_timeout(PRESS_MS, [this] {
-            this->host_()->discrete_open_pin_->digital_write(0);
+template <typename Host>
+void DryContactDoor<Host>::press_(DoorAction action)
+{
+    this->pressed_ = action;
+    this->write_outputs_(action, true);
+    this->parent_()->set_timeout(scheduler_ids::TIMEOUT_DRY_CONTACT_PRESS, PRESS_MS, [this] {
+        this->write_outputs_(this->pressed_, false);
+        this->parent_()->set_timeout(scheduler_ids::TIMEOUT_DRY_CONTACT_PRESS, PRESS_RELEASE_MS, [this] {
+            this->pressed_ = DoorAction::UNKNOWN;
+            const DoorAction waiting = this->waiting_;
+            if (waiting != DoorAction::UNKNOWN) {
+                this->waiting_ = DoorAction::UNKNOWN;
+                // Through the host, so the limit checks see the door as it is now
+                this->host_()->door_action(waiting);
+            }
         });
-    }
-
-    if (action == DoorAction::CLOSE && this->host_()->discrete_close_pin_ != nullptr) {
-        this->host_()->discrete_close_pin_->digital_write(1);
-        this->parent_()->set_timeout(PRESS_MS, [this] {
-            this->host_()->discrete_close_pin_->digital_write(0);
-        });
-    }
-
-    this->host_()->tx_pin_->digital_write(1); // Single button control
-    this->parent_()->set_timeout(PRESS_MS, [this] {
-        this->host_()->tx_pin_->digital_write(0);
     });
+}
+
+template <typename Host>
+void DryContactDoor<Host>::write_outputs_(DoorAction action, bool level)
+{
+    if (action == DoorAction::OPEN && this->host_()->discrete_open_pin_ != nullptr) {
+        this->host_()->discrete_open_pin_->digital_write(level);
+    }
+    if (action == DoorAction::CLOSE && this->host_()->discrete_close_pin_ != nullptr) {
+        this->host_()->discrete_close_pin_->digital_write(level);
+    }
+    this->host_()->tx_pin_->digital_write(level); // Single button control
 }
 
 } // namespace esphome::ratgdo::dry_contact
