@@ -4,6 +4,10 @@ close output when one is fitted. Records main's behaviour with the real DryConta
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
+import pytest
+
 from .door import (
     CLOSE_PLAN_SETTLE_MS,
     WRONG_WAY_MAX_MS,
@@ -514,6 +518,176 @@ def test_sync_after_a_stop_without_an_encoder_keeps_it_stopped(dry: Door) -> Non
     assert dry.actions(m) == [], dry.trace(m)
 
 
+def test_obstruction_while_closing_reads_opening(dry: Door) -> None:
+    """The opener reverses a closing door when its obstruction sensor trips, and the limit
+    switches only report the ends of travel: the obstruction reports the reversal.
+    """
+    # Closing from open, about 60 %
+    dry.durations(10, 10).open_limit(True).open_limit(False).wait(4000)
+    m = dry.mark()
+    dry.obstruction()
+    assert dry.states(m) == ["OPENING"], dry.trace(m)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_obstruction_while_closing_counts_the_position_up(dry: Door) -> None:
+    """The estimate turns where the door reversed and runs toward open."""
+    # Closing from open, about 60 %
+    dry.durations(10, 10).open_limit(True).open_limit(False).wait(4000)
+    dry.obstruction()
+    reversed_at = dry.door_position
+    assert abs(reversed_at - 0.6) < 0.03, reversed_at
+    dry.wait(2000)
+    assert abs(dry.door_position - (reversed_at + 0.2)) < 0.03, dry.door_position
+    m = dry.mark()
+    dry.wait(2000).open_limit(True)
+    assert dry.states(m) == ["OPEN"], dry.trace(m)
+    assert dry.door_position == 1.0
+
+
+@pytest.mark.parametrize(
+    ("setup", "obstructed", "state"),
+    [
+        pytest.param(lambda d: d.close_limit(True), True, "CLOSED", id="closed"),
+        pytest.param(
+            lambda d: d.close_limit(True).close_limit(False).wait(2000),
+            True,
+            "OPENING",
+            id="opening",
+        ),
+        pytest.param(
+            lambda d: (
+                d.close_limit(True).close_limit(False).wait(2000).stop().wait(3000)
+            ),
+            True,
+            "STOPPED",
+            id="stopped",
+        ),
+        pytest.param(lambda d: d.open_limit(True), True, "OPEN", id="open"),
+        pytest.param(
+            lambda d: d.open_limit(True).open_limit(False).wait(1000),
+            False,
+            "CLOSING",
+            id="closing_sensor_clear",
+        ),
+    ],
+)
+def test_obstruction_while_not_closing_changes_nothing(
+    dry: Door, setup: Callable[[Door], Door], obstructed: bool, state: str
+) -> None:
+    """Only a closing door reverses: at an end, opening or stopped, an obstruction is reported
+    by the sensor alone, and a clear sensor while closing changes nothing.
+    """
+    setup(dry.durations(10, 10))
+    assert dry.state == state, dry.trace()
+    m = dry.mark()
+    dry.obstruction(obstructed)
+    assert dry.state == state, dry.trace(m)
+    assert dry.states(m) == [], dry.trace(m)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
+def test_obstruction_during_a_move_to_a_position_sends_no_stop(dry: Door) -> None:
+    """The reversal ends the move: its STOP would stop the door on the way back up."""
+    dry.durations(10, 10).obstruction_sensor().open_limit(True)
+    m = dry.mark()
+    dry.position(0.25).wait(100).open_limit(False).wait(3000)  # closing toward 25 %
+    dry.obstruction().wait(10000)
+    assert dry.actions(m) == ["CLOSE"], dry.trace(m)
+    assert dry.state == "OPENING", dry.trace(m)
+
+
+@pytest.mark.parametrize(
+    "press",
+    [
+        pytest.param(lambda d: d.stop(), id="stop"),
+        pytest.param(lambda d: d.position(0.25), id="position"),
+    ],
+)
+def test_obstruction_while_a_press_is_pending_stays_opening(
+    dry: Door, press: Callable[[Door], Door]
+) -> None:
+    """The reversal supersedes the inferred stop scheduled by the earlier press, and the move
+    waiting behind it: no STOP or CLOSE follows.
+    """
+    dry.durations(10, 10).obstruction_sensor().open_limit(True)
+    press(dry.open_limit(False).wait(3000)).wait(100)
+    m = dry.mark()
+    dry.obstruction().wait(3000)
+    assert dry.states(m) == ["OPENING"], dry.trace(m)
+    assert dry.actions(m) == [], dry.trace(m)
+    dry.open_limit(True)
+    assert dry.state == "OPEN", dry.trace(m)
+
+
+def test_obstruction_reversal_with_an_encoder_is_not_corrected(dc: Door) -> None:
+    """The opener reverses the closing door: the encoder counts it up, and the board neither
+    stops it as a wrong-way start nor closes it again once it rests.
+    """
+    dc.obstruction_sensor().calibrated(at=50)
+    m = dc.mark()
+    dc.close().steps(4, -1, 300)
+    dc.obstruction().steps(6, +1, 300).wait(15000)
+    assert dc.actions(m) == ["CLOSE"], dc.trace(m)
+    assert dc.door_position == 0.52, dc.trace(m)
+
+
+def test_obstruction_drops_a_toggle_held_back_by_the_closing_delay(
+    dry_delay: Door,
+) -> None:
+    """A Toggle while closing waits out the closing delay: the reversal drops it."""
+    dry_delay.durations(10, 10).closing_delay(5)
+    dry_delay.open_limit(True).open_limit(False).wait(3000)
+    m = dry_delay.mark()
+    dry_delay.toggle().wait(100)
+    dry_delay.obstruction().wait(6000)
+    assert dry_delay.actions(m) == [], dry_delay.trace(m)
+    assert dry_delay.state == "OPENING", dry_delay.trace(m)
+
+
+def test_obstruction_with_an_encoder_cancels_the_position_stop(dc: Door) -> None:
+    """The move's deadline passes before the encoder counts the reversal: no STOP."""
+    dc.durations(18, 18).obstruction_sensor().calibrated(at=100)
+    m = dc.mark()
+    # 9 s to 50 %: obstructed 180 ms before its STOP
+    dc.position(0.5).steps(50, -1, 180)
+    dc.obstruction().steps(2, +1, 300).steps(10, +1, 180).wait(5000)
+    assert dc.actions(m) == ["CLOSE"], dc.trace(m)
+
+
+def test_obstruction_after_the_encoder_counts_the_reversal_is_not_corrected(
+    dc: Door,
+) -> None:
+    """A sensor slow to report: the encoder has already counted the reversal and armed the
+    wrong-way correction, which the late obstruction cancels, so the door runs up to OPEN.
+    """
+    dc.obstruction_sensor().calibrated(at=50)
+    m = dc.mark()
+    dc.close().steps(4, -1, 300).wait(300).steps(3, +1, 150)
+    assert dc.logs("Wrong direction detected (wanted close, got opening)", m), dc.trace(
+        m
+    )
+    dc.obstruction().wait(150).steps(45, +1, 150)
+    for gap in (300, 500, 800, 1300, 2000, 2600):
+        dc.wait(gap - 1).steps(1, +1)
+    dc.wait(6000)
+    assert dc.actions(m) == ["CLOSE"], dc.trace(m)
+    assert dc.state == "OPEN", dc.trace(m)
+
+
+def test_obstruction_while_opening_with_an_encoder_changes_nothing(dc: Door) -> None:
+    """Only a closing door reverses: an Open runs on to OPEN through an obstruction."""
+    dc.obstruction_sensor().calibrated(at=50)
+    m = dc.mark()
+    dc.open().steps(10, +1, 150)
+    dc.obstruction().wait(150).steps(34, +1, 150)
+    for gap in (300, 500, 800, 1300, 2000, 2600):
+        dc.wait(gap - 1).steps(1, +1)
+    dc.wait(6000)
+    assert dc.actions(m) == ["OPEN"], dc.trace(m)
+    assert dc.states(m) == ["OPENING", "OPEN"], dc.trace(m)
+
+
 @known_bug(
     "#840 the move's Stop goes out with the door back at the open limit, which starts it closing"
 )
@@ -558,3 +732,36 @@ def test_position_from_open_that_returns_to_the_open_limit_sends_no_stop(
     )
     assert dry.actions(m) == ["CLOSE"], dry.trace(m)
     assert dry.state == "OPEN", dry.trace(m)
+
+
+def test_obstruction_calls_off_a_stop_waiting_for_the_close_press(dry: Door) -> None:
+    """A Stop pressed while the Close still holds the button waits for its release and the
+    100 ms gap after it; the opener reverses for the beam in that gap, so the Stop is not sent:
+    it would halt the reversal, and the door would rest where the board shows OPENING.
+    """
+    dry.durations(10, 10).obstruction_sensor().open_limit(True)
+    m = dry.mark()
+    dry.close().wait(300).open_limit(False).wait(100).stop()  # 400 ms into the press
+    dry.wait(150).obstruction()  # 50 ms into the release gap
+    dry.wait(6000).open_limit(True)
+    assert [p.split(" ", 1)[1] for p in pulses(dry, m)] == ["tx 1", "tx 0"], dry.trace(
+        m
+    )
+    assert dry.states(m) == ["CLOSING", "OPENING", "OPEN"], dry.trace(m)
+
+
+def test_obstruction_with_an_encoder_calls_off_a_stop_waiting_for_the_close_press(
+    dc: Door,
+) -> None:
+    """The encoder twin: CLOSING is counted once the Close releases, the Stop then waits out the
+    100 ms gap, and the beam breaks inside it. The encoder counts the door up to OPEN."""
+    dc.obstruction_sensor().calibrated(at=50)
+    m = dc.mark()
+    dc.close().steps(6, -1, 100).wait(50).steps(1, -1)  # CLOSING 50 ms into the gap
+    dc.wait(10).stop().wait(20).obstruction()
+    dc.wait(30).steps(51, +1, 150)
+    for gap in (300, 500, 800, 1300, 2000, 2600):
+        dc.wait(gap - 1).steps(1, +1)
+    dc.wait(6000)
+    assert [p.split(" ", 1)[1] for p in pulses(dc, m)] == ["tx 1", "tx 0"], dc.trace(m)
+    assert dc.state == "OPEN", dc.trace(m)

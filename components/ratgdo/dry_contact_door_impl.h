@@ -66,7 +66,9 @@ void DryContactDoor<Host>::send_door_state()
 // that slows down just before a close reads as a beam break for SLOWER_SENSOR_CHECKS (about 1 s),
 // then its rate is taken from those checks alone. A partial blockage held that long looks the same and
 // is learned too, so its report clears after about 1 s, but never as a rate so low that no later
-// check could read as a beam break: those runs keep reading as one.
+// check could read as a beam break: those runs keep reading as one. A reported beam break holds
+// through its reversal's OPENING checks until one reads clear, and a sensor that slowed down
+// during the close is learned at rest.
 template <typename Host>
 bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool awake)
 {
@@ -75,7 +77,10 @@ bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool
         this->clear_low_run_();
         return false;
     }
-    const bool closing = *this->parent_()->door_state == DoorState::CLOSING;
+    // A reported beam break holds while its reversal reads OPENING, until a check reads clear. Not
+    // at rest: a sensor too slow to learn while closing is learned there
+    const bool closing = this->closing_()
+        || ((this->low_history_ & 1) && *this->parent_()->door_state == DoorState::OPENING);
     if (!closing) {
         this->clear_low_run_();
     }
@@ -116,6 +121,23 @@ bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool
         }
     }
     return false;
+}
+
+template <typename Host>
+void DryContactDoor<Host>::on_obstruction_state(ObstructionState state)
+{
+    if (state == ObstructionState::OBSTRUCTED && this->closing_()) {
+        // A press waiting for the one before it to release would halt the reversal; the press
+        // that holds the line still releases
+        this->waiting_ = DoorAction::UNKNOWN;
+        this->parent_()->opener_reversed();
+#ifndef RATGDO_USE_ENCODER
+        // The limit switches only report the ends of travel: the reversal is reported here. An
+        // encoder counts it
+        this->host_()->door_state_ = DoorState::OPENING;
+        this->parent_()->received(this->host_()->door_state_);
+#endif
+    }
 }
 
 template <typename Host>

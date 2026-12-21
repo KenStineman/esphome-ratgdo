@@ -46,6 +46,7 @@ class RATGDOData:
     manually_operated: int = 0
     distance: int = 0
     distance_enabled: bool = False
+    obstruction_state: int = 0
     vehicle_detected: int = 0
     vehicle_arriving: int = 0
     vehicle_leaving: int = 0
@@ -69,6 +70,7 @@ COUNTED_OBSERVABLES = {
     "door_action_delayed": "RATGDO_MAX_DOOR_ACTION_DELAYED_SUBSCRIBERS",
     "manually_operated": "RATGDO_MAX_MANUALLY_OPERATED_SUBSCRIBERS",
     "distance": "RATGDO_MAX_DISTANCE_SUBSCRIBERS",
+    "obstruction_state": "RATGDO_MAX_OBSTRUCTION_STATE_SUBSCRIBERS",
     "vehicle_detected": "RATGDO_MAX_VEHICLE_DETECTED_SUBSCRIBERS",
     "vehicle_arriving": "RATGDO_MAX_VEHICLE_ARRIVING_SUBSCRIBERS",
     "vehicle_leaving": "RATGDO_MAX_VEHICLE_LEAVING_SUBSCRIBERS",
@@ -102,6 +104,10 @@ def subscribe_manually_operated() -> None:
 
 def subscribe_distance() -> None:
     _get_data().distance += 1
+
+
+def subscribe_obstruction_state() -> None:
+    _get_data().obstruction_state += 1
 
 
 def enable_distance() -> None:
@@ -140,7 +146,6 @@ OPTIONAL_OBSERVABLES = (
     *OBSERVED_BY_TYPE.values(),
     "light_state",
     "lock_state",
-    "obstruction_state",
     "motor_state",
     "button_state",
     "motion_state",
@@ -666,6 +671,9 @@ async def to_code(config):
 
     # RATGDOComponent::setup() subscribes to door_state
     subscribe_door_state()
+    # DryContact::setup() subscribes to obstruction_state
+    if config[CONF_PROTOCOL] == PROTOCOL_DRYCONTACT:
+        subscribe_obstruction_state()
 
     # The one place the vehicle sensor code is compiled in; the LED switch and the beeper check
     # the same has_vehicle_sensors() before they add to vehicle_arriving

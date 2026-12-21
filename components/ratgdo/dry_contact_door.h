@@ -31,6 +31,9 @@ public:
     void set_open_limit(bool state);
     void set_close_limit(bool state);
     void send_door_state();
+    // The obstruction_state subscription: an opener reverses a closing door when its obstruction
+    // sensor trips
+    void on_obstruction_state(ObstructionState state);
     // Whether an obstruction check (pulses counted over elapsed_ms; awake: the sensor has not read
     // asleep for the last ASLEEP_SETTLE_MS) is a brief beam break, see dry_contact_door_impl.h
     bool beam_break(uint32_t pulses, uint32_t elapsed_ms, bool awake);
@@ -83,6 +86,17 @@ protected:
     Host* host_() { return static_cast<Host*>(this); }
     // The RATGDOComponent the protocol reports to (RATGDOComponent itself in the tests' harness)
     auto* parent_() { return this->host_()->ratgdo_; }
+    // Whether the door closes, as far as an obstruction goes: with an encoder, also once it has
+    // counted the opener's reversal as a wrong-way start and the correction of the close waits
+    bool closing_()
+    {
+#ifdef RATGDO_USE_ENCODER
+        if (this->parent_()->correcting_a_close()) {
+            return true;
+        }
+#endif
+        return *this->parent_()->door_state == DoorState::CLOSING;
+    }
 
     // Learned obstruction pulse rate, see beam_break()
     float pulse_average_ { 0 }; // pulses per check period, 0 until learned
