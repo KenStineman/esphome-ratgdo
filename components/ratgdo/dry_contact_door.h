@@ -19,13 +19,14 @@ static constexpr uint32_t PRESS_MS = 500;
 // a new press only after the line has been low a while (a Genie CM7600IC missed one after 50 ms,
 // and counted it after 100 ms)
 static constexpr uint32_t PRESS_RELEASE_MS = 100;
-// How long the wall button must read the same before it is reported: its contacts bounce
-static constexpr uint32_t WALL_BUTTON_DEBOUNCE_MS = 50;
 // A press due while the door closes, with an obstruction sensor fitted, waits this much longer: a
 // beam break just before it is read by obstruction_loop() up to two checks later (a check comes
 // once more than OBSTRUCTION_CHECK_PERIOD has passed, up to a loop late, and the check under way
-// at the break can still read clear), and the opener's reversal then calls the press off
+// at the break can still read clear). One read but not yet as long as REVERSAL_BREAK_MS makes the
+// press wait this long once more: the opener's reversal is counted by then and calls it off
 static constexpr uint32_t OBSTRUCTION_READ_MS = 150;
+// How long the wall button must read the same before it is reported: its contacts bounce
+static constexpr uint32_t WALL_BUTTON_DEBOUNCE_MS = 50;
 
 // The limit switch and door action handling of DryContact, split out so unit tests can build it
 // against a fake host instead of ESPHome, as DoorControl is for RATGDOComponent. Host is the class
@@ -63,6 +64,8 @@ public:
     // here say why this protocol's answer differs
     // Nothing is left under way to drop
     void door_press_skipped() { }
+    // With a close output
+    bool closes_without_sensors() { return this->has_output_for(DoorAction::CLOSE); }
     static constexpr bool CLOSE_FALLBACK_AS_SENT = false;
     // In door_press_out(): a press can wait for the one before it
     static constexpr bool REPORTS_PRESS_SENT = true;
@@ -111,6 +114,9 @@ public:
         }
         return false;
     }
+    // The one button has no other press to try
+    template <typename Door>
+    static constexpr bool turn_after_unanswered_stop(Door&, DoorPending) { return false; }
     // For a STOP that went out at once: door_press_out() drops what waits behind one sent later
     template <typename Door>
     static inline bool ESPHOME_ALWAYS_INLINE stop_press_reversed(Door& door, DoorState before, DoorPending next)
@@ -187,7 +193,9 @@ protected:
     template <typename Door>
     static void opener_reversed_(Door& door);
     // Whether the door closes, as far as an obstruction goes: with an encoder, also once it has
-    // counted the opener's reversal as a wrong-way start and the correction of the close waits
+    // counted the opener's reversal as a wrong-way start and the correction of the close waits;
+    // without one, no longer once a press that stops it has gone out (door_press_out() froze the
+    // estimate), though it reads CLOSING until that settles: the press also halts a reversal
     template <typename Door>
     static bool closing_(Door& door)
     {
@@ -195,19 +203,34 @@ protected:
         if constexpr (ENCODER_FITTED) {
             return state == DoorState::CLOSING || door.door_pending_ == DoorPending::RETRY_CLOSE;
         }
-        return state == DoorState::CLOSING;
+        return state == DoorState::CLOSING && door.door_start_moving != 0;
     }
-    // Runs what is due now; while the door closes with an obstruction sensor fitted, on timer after
+    // Runs what is due now; while the door closes with an obstruction sensor fitted, on TIMER after
     // OBSTRUCTION_READ_MS, once obstruction_loop() has read a beam break from just before now, so the
-    // opener's reversal can call it off (opener_reversed_())
-    template <typename Door, typename Run>
-    static void after_obstruction_read_(Door& door, uint32_t timer, Run run)
+    // opener's reversal can call it off (opener_reversed_()). run captures nothing, so the callback
+    // stays within the scheduler's inline storage
+    template <uint32_t TIMER, typename Door, typename Run>
+    static void after_obstruction_read_(Door& door, DoorAction command, Run run)
     {
         if (door.flags_.obstruction_sensor_detected && closing_(door)) {
-            door.set_timeout(timer, OBSTRUCTION_READ_MS, run);
+            wait_for_obstruction_read_<TIMER, Run>(door, command, true);
         } else {
-            run();
+            run(door, command);
         }
+    }
+    // With again, waits once more if the beam is blocked but not long enough to count: the next check
+    // or two reads it clear or counts it. Only once, so a flickering beam cannot hold a Stop back
+    template <uint32_t TIMER, typename Run, typename Door>
+    static void wait_for_obstruction_read_(Door& door, DoorAction command, bool again)
+    {
+        door.set_timeout(TIMER, OBSTRUCTION_READ_MS, [&door, command, again] {
+            const uint8_t blocked_ms = door.protocol_.blocked_ms_;
+            if (again && blocked_ms != 0 && blocked_ms < REVERSAL_BREAK_MS) {
+                wait_for_obstruction_read_<TIMER, Run>(door, command, false);
+            } else {
+                Run { }(door, command);
+            }
+        });
     }
     static constexpr float BEAM_BREAK_MARGIN = 3; // pulses per check below the learned rate
     static constexpr uint8_t PULSE_AVERAGE_CHECKS = 40; // checks per block average, about 2 s
@@ -218,6 +241,10 @@ protected:
     static constexpr uint8_t SLOWER_SENSOR_WINDOW = 30;
     // The longest a reported beam break holds, see beam_break()
     static constexpr uint16_t HOLD_MS = 30000;
+    // How long the beam must be missing while the door closes to count as the opener reversing it: a
+    // shorter loss (a glitch) only shows as an obstruction. Someone walking through breaks it longer
+    static constexpr uint8_t REVERSAL_BREAK_MS = 75;
+    static constexpr uint8_t BREAK_COUNTED = 255; // blocked_ms_: that long was reached
 
     void clear_low_run_()
     {
@@ -267,14 +294,17 @@ protected:
     // How much longer a beam break reported while closing holds (opener_reversed_()); 0: none does
     uint16_t hold_left_ms_ { 0 };
     uint8_t pulse_checks_ { 0 };
+    // How long the beam has been missing since the last clear check, going by the pulses missed
+    uint8_t blocked_ms_ { 0 };
+    // Bit fields, so blocked_ms_ above costs no RAM
     // The action whose press holds the outputs or has just released them (TIMEOUT_DRY_CONTACT_PRESS
     // pending); UNKNOWN once the line is free
-    DoorAction pressed_ { DoorAction::UNKNOWN };
+    DoorAction pressed_ : 4 { DoorAction::UNKNOWN };
     // The action waiting for that press to end, UNKNOWN for none
-    DoorAction waiting_ { DoorAction::UNKNOWN };
+    DoorAction waiting_ : 4 { DoorAction::UNKNOWN };
     // The wall button as last read, and as last reported
-    bool wall_button_read_ { false };
-    bool wall_button_ { false };
+    bool wall_button_read_ : 1 { false };
+    bool wall_button_ : 1 { false };
     // The door state the limits last showed, reported to the parent
     DoorState door_state_ { DoorState::UNKNOWN };
     // One limit switch input: reached, and whether the door was at that limit just before its

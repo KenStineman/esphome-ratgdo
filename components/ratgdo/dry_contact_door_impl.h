@@ -91,6 +91,15 @@ bool DryContactDoor<Host>::beam_break(uint32_t pulses, uint32_t elapsed_ms, bool
     }
     const bool held = this->hold_left_ms_ != 0;
     this->hold_left_ms_ -= std::min<uint32_t>(this->hold_left_ms_, elapsed_ms);
+    if (this->blocked_ms_ != BREAK_COUNTED) {
+        // The learned rate says how long the pulses counted took; with none learned yet only a check
+        // without a pulse counts
+        const uint32_t rate = this->pulse_average_; // whole pulses: at most 3 ms a check too short
+        const uint32_t seen_ms = rate != 0 ? pulses * OBSTRUCTION_CHECK_PERIOD / rate : pulses * elapsed_ms;
+        if (seen_ms < elapsed_ms) {
+            this->blocked_ms_ = std::min<uint32_t>(this->blocked_ms_ + elapsed_ms - seen_ms, BREAK_COUNTED - 1);
+        }
+    }
     if (!awake || pulses == 0) {
         // A sleeping or fully blocked sensor is left to the zero-pulse check
         this->clear_low_run_();
@@ -210,7 +219,8 @@ void DryContactDoor<Host>::press_(DoorAction action)
                 this->line_free_(); // nothing to hold back
                 return;
             }
-            after_obstruction_read_(*this->parent_(), scheduler_ids::TIMEOUT_DRY_CONTACT_PRESS, [this] { this->line_free_(); });
+            after_obstruction_read_<scheduler_ids::TIMEOUT_DRY_CONTACT_PRESS>(
+                *this->parent_(), this->waiting_, [](auto& door, DoorAction) { door.protocol_.line_free_(); });
         });
     });
 }
