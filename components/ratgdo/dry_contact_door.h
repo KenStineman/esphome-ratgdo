@@ -21,6 +21,11 @@ static constexpr uint32_t PRESS_MS = 500;
 static constexpr uint32_t PRESS_RELEASE_MS = 100;
 // How long the wall button must read the same before it is reported: its contacts bounce
 static constexpr uint32_t WALL_BUTTON_DEBOUNCE_MS = 50;
+// A press due while the door closes, with an obstruction sensor fitted, waits this much longer: a
+// beam break just before it is read by obstruction_loop() up to two checks later (a check comes
+// once more than OBSTRUCTION_CHECK_PERIOD has passed, up to a loop late, and the check under way
+// at the break can still read clear), and the opener's reversal then calls the press off
+static constexpr uint32_t OBSTRUCTION_READ_MS = 150;
 
 // The limit switch and door action handling of DryContact, split out so unit tests can build it
 // against a fake host instead of ESPHome, as DoorControl is for RATGDOComponent. Host is the class
@@ -157,11 +162,12 @@ public:
             }
         }
     }
-    // The pin is the only source: shown as it is, and none ages out
+    // The pin is the only source: shown as it is, and none ages out. A sensor that trips while the door
+    // closes makes the opener reverse it
     template <typename Door>
     static void obstruction_checked(Door&, uint32_t) { }
     template <typename Door>
-    static ObstructionState pin_obstruction_state(Door&, bool obstructed) { return obstructed ? ObstructionState::OBSTRUCTED : ObstructionState::CLEAR; }
+    static ObstructionState pin_obstruction_state(Door& door, bool obstructed);
     // A press went out, at once or once the one before it released: what it does to the door is
     // recorded and its timers start now, so one called off unsent leaves nothing to undo
     template <typename Door>
@@ -177,6 +183,32 @@ protected:
     static bool start_multi_press_(Door& door, DoorAction command, DoorAction press);
     template <typename Door>
     static void warn_press_reverses_move_(Door& door, float position);
+    // If the door closes, the opener reversed it for an obstruction
+    template <typename Door>
+    static void opener_reversed_(Door& door);
+    // Whether the door closes, as far as an obstruction goes: with an encoder, also once it has
+    // counted the opener's reversal as a wrong-way start and the correction of the close waits
+    template <typename Door>
+    static bool closing_(Door& door)
+    {
+        const DoorState state = *door.door_state;
+        if constexpr (ENCODER_FITTED) {
+            return state == DoorState::CLOSING || door.door_pending_ == DoorPending::RETRY_CLOSE;
+        }
+        return state == DoorState::CLOSING;
+    }
+    // Runs what is due now; while the door closes with an obstruction sensor fitted, on timer after
+    // OBSTRUCTION_READ_MS, once obstruction_loop() has read a beam break from just before now, so the
+    // opener's reversal can call it off (opener_reversed_())
+    template <typename Door, typename Run>
+    static void after_obstruction_read_(Door& door, uint32_t timer, Run run)
+    {
+        if (door.flags_.obstruction_sensor_detected && closing_(door)) {
+            door.set_timeout(timer, OBSTRUCTION_READ_MS, run);
+        } else {
+            run();
+        }
+    }
     static constexpr float BEAM_BREAK_MARGIN = 3; // pulses per check below the learned rate
     static constexpr uint8_t PULSE_AVERAGE_CHECKS = 40; // checks per block average, about 2 s
     // Beam break checks, about 1 s of them, after which the sensor is taken to pulse slower
@@ -184,6 +216,8 @@ protected:
     // ...out of this many recent checks: a sensor whose rate sits on the threshold still counts
     // below it two checks in three, while one walking through the beam is gone within 20 checks
     static constexpr uint8_t SLOWER_SENSOR_WINDOW = 30;
+    // The longest a reported beam break holds, see beam_break()
+    static constexpr uint16_t HOLD_MS = 30000;
 
     void clear_low_run_()
     {
@@ -203,15 +237,19 @@ protected:
     // before, then reports the state
     void set_limit_(bool open, bool state);
     // A limit turned on (reached): the door is at rest there, and a Stop still waiting for the
-    // press before it would start it again
+    // press before it would start it again. A command behind it stays: it runs from the limit
     void drop_waiting_stop_(bool reached)
     {
         if (reached && this->waiting_ == DoorAction::STOP) {
             this->waiting_ = DoorAction::UNKNOWN;
+            this->parent_()->stop_called_off_();
         }
     }
     // Drives action's outputs high, then releases them after PRESS_MS
     void press_(DoorAction action);
+    // The line has been low PRESS_RELEASE_MS (and, closing with a press waiting, the obstruction
+    // checks have covered it): the press waiting, if any, goes out
+    void line_free_();
     // Drives action's outputs to level: the single button, and the open or close input if fitted
     void write_outputs_(DoorAction action, bool level);
 
@@ -226,6 +264,8 @@ protected:
     uint32_t low_history_ { 0 }; // one bit per recent closing check, set for a beam break
     uint32_t wall_button_changed_ { 0 }; // when the wall button's read last changed
     uint16_t low_checks_ { 0 };
+    // How much longer a beam break reported while closing holds (opener_reversed_()); 0: none does
+    uint16_t hold_left_ms_ { 0 };
     uint8_t pulse_checks_ { 0 };
     // The action whose press holds the outputs or has just released them (TIMEOUT_DRY_CONTACT_PRESS
     // pending); UNKNOWN once the line is free
@@ -248,11 +288,12 @@ protected:
         Limit close;
     } limits_ { };
 #ifndef RATGDO_USE_ENCODER
+    // Bit fields, so hold_left_ms_ above costs no RAM
     // The direction a STOP ended: the next press reverses it
-    DoorState stopped_from_ { DoorState::UNKNOWN };
+    DoorState stopped_from_ : 4 { DoorState::UNKNOWN };
     // A Stop, or any press, while closing reverses the door instead of stopping it. Default off; the
     // planned configuration switch makes it settable
-    bool stop_reverses_while_closing_ { false };
+    bool stop_reverses_while_closing_ : 1 { false };
 #endif
 };
 
