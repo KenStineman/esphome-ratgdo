@@ -40,8 +40,14 @@ class BeamBreaks {
   }
   // The opener reversed the door for the break
   void set_reversed() { this->handled_ = Handled::REVERSAL; }
-  // While the break that is taken as the opener's reversal lasts
+  // While the break that is taken as the opener's reversal lasts, until a limit switch shows where the door is
   bool reversal_inferred() const { return this->handled_ == Handled::REVERSAL; }
+  // The door is at an end: what it did for the break is known, though the break may go on
+  void end_reached() {
+    if (this->handled_ == Handled::REVERSAL) {
+      this->handled_ = Handled::REVERSAL_OVER;
+    }
+  }
   // The pin read clear. Not part of check(): it also ends a gap from while the sensor slept
   void break_over() {
     this->loss_ms_ = 0;
@@ -51,7 +57,7 @@ class BeamBreaks {
   uint16_t estimated_loss_ms() const { return this->loss_ms_; }
 
  private:
-  enum class Handled : uint8_t { NO, NO_REVERSAL, REVERSAL };
+  enum class Handled : uint8_t { NO, NO_REVERSAL, REVERSAL, REVERSAL_OVER };
   static constexpr uint32_t PULSE = 256;  // rates and their sum are in 1/256 pulse per check period
 
   // Whether gap_us is long enough for a break; sets loss_ms_ if so

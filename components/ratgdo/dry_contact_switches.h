@@ -71,6 +71,9 @@ class DryContactSwitches {
     if (state == DoorState::STOPPED && state_moving(from)) {
       door.protocol_.stopped_from_ = from;
     }
+    if (state_at_end(state)) {
+      door.protocol_.beam_.end_reached();
+    }
   }
   // The limit switch at END, set before setup() runs
   template<DoorState END, typename Door> static void limit_sensor_set(Door &door, binary_sensor::BinarySensor *sensor);
@@ -90,7 +93,7 @@ class DryContactSwitches {
   template<typename Door> static bool came_down(Door &door) {
     return door.protocol_.stopped_from_ == DoorState::CLOSING;
   }
-  // While the beam break taken as the opener's reversal lasts (reversal_begins())
+  // While the beam break taken as the opener's reversal lasts (reversal_begins()), until the door is at an end
   template<typename Door> static bool may_still_close(Door &door, DoorState motion) {
     return motion == DoorState::OPENING && door.protocol_.beam_.reversal_inferred();
   }

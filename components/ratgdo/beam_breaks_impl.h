@@ -28,7 +28,7 @@ inline bool BeamBreaks::check(uint32_t pulses, uint32_t elapsed_ms, uint32_t gap
   } else {
     this->start_average_();
   }
-  return interrupted && (closing || this->reversal_inferred());
+  return interrupted && (closing || this->handled_ >= Handled::REVERSAL);
 }
 
 inline void BeamBreaks::learn_(uint32_t rate) {

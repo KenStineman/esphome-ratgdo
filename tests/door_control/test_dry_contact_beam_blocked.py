@@ -152,6 +152,19 @@ def test_door_taken_to_have_reversed_is_stopped(dry: Door, command: Command) -> 
     assert len(dry.actions(m)) == 1, dry.trace(m)
 
 
+def test_toggle_does_not_stop_a_door_that_opens_after_it_closed_all_the_same(
+    dry: Door,
+) -> None:
+    """The opener ignored the beam and closed the door. Opened at the wall later, with the beam still blocked,
+    it is on its way up."""
+    m = ready(dry, closing)
+    assert dry.state == "OPENING", dry.trace(m)
+    dry.close_limit(True).wait(5000).close_limit(False).wait(2000)
+    assert (dry.state, dry.obstruction) == ("OPENING", "OBSTRUCTED"), dry.trace(m)
+    dry.toggle().wait(1000)
+    assert dry.actions(m) == [], dry.trace(m)
+
+
 def test_user_stops_an_opening_door(dry: Door) -> None:
     m = ready(dry, opening)
     dry.stop().wait(3000)
