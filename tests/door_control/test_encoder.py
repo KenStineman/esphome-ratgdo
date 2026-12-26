@@ -669,7 +669,7 @@ def test_close_after_a_wobble_and_a_calibration_reset(dc: Door) -> None:
 
 
 def test_calibration_reset_between_the_steps_of_a_wobble(dc: Door) -> None:
-    """Off the end and back again after the reset, slower than PROTOCOL_STALE_MS: no motion shown."""
+    """Off the end and back again after the reset, slower than REPORT_WAIT_MS: no motion shown."""
     dc.calibrated(at=100)
     m = dc.mark()
     dc.steps(1, -1).wait(400).reset_calibration().wait(400).steps(1, +1).wait(12000)
@@ -1700,14 +1700,15 @@ def test_reverse_encoder_wall_button_move_from_mid_travel_after_calibrating_repo
     assert dc.states(m) == ["OPENING"], dc.trace(m)
 
 
-def test_an_open_called_off_at_rest_corrects_no_move(dc: Door) -> None:
-    """The Open waits for the Toggle's press to end; the Stop calls it off before the door moves."""
+def test_an_open_called_off_before_the_first_step_corrects_no_move(dc: Door) -> None:
+    """The Open waits for the Toggle's press to end; the Stop calls it off and stops the door the
+    Toggle started."""
     dc.calibrated(at=50)
     m = dc.mark()
     dc.toggle().open().stop().steps(5, -1, 200)
     assert dc.state == "CLOSING", dc.trace(m)
     dc.wait(1000)
-    assert dc.actions(m) == ["TOGGLE"], dc.trace(m)
+    assert dc.actions(m) == ["TOGGLE", "STOP"], dc.trace(m)
 
 
 def test_a_stop_is_sent_for_a_door_that_the_end_of_a_move_started(dc: Door) -> None:
@@ -1724,9 +1725,9 @@ def test_a_stop_is_sent_for_a_door_that_the_end_of_a_move_started(dc: Door) -> N
 def test_a_repeated_open_keeps_the_correction_of_a_door_that_goes_down(
     dc: Door,
 ) -> None:
-    """The second Open goes out as the door is about to be stopped: the Open behind that STOP stays."""
+    """The second Open sends nothing, and the door that goes down is stopped and sent up."""
     dc.calibrated(at=50).open().open().wait(200).steps(3, -1).wait(5000)
-    assert dc.actions() == ["OPEN", "OPEN", "STOP", "OPEN"], dc.trace()
+    assert dc.actions() == ["OPEN", "STOP", "OPEN"], dc.trace()
 
 
 def test_a_reversal_keeps_the_position_the_encoder_measured(dc: Door) -> None:

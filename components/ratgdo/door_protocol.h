@@ -75,8 +75,8 @@ concept DoorProtocolContract =
       // The STOP that ends a move to a position is due: true when the door still shows an end and the STOP
       // could start it. DoorControl waits for the door to leave, then drops the STOP
       { T::stop_starts_door(door) } -> std::same_as<bool>;
-      // The wait behind a STOP ended with the door still moving, as it did not answer: true when the
-      // protocol turned the door for the command that waited (next), otherwise DoorControl drops it
+      // The wait behind a STOP ended with no stop shown, as the door still moves or never started: true when
+      // the protocol sent the command that waited (next), otherwise DoorControl drops it
       { T::turn_after_unanswered_stop(door, next) } -> std::same_as<bool>;
       // The way a command means the door to go (dir: 1 open, -1 close), or 0 for no way: a Toggle, a
       // door at rest, a move that ended or that a STOP ends
@@ -129,6 +129,10 @@ concept DoorProtocolContract =
       // state, and the count only adds to it
       requires std::same_as<decltype(T::ENCODER_IS_ONLY_DOOR_SOURCE), const bool>;
       typename std::bool_constant<T::ENCODER_IS_ONLY_DOOR_SOURCE>;
+      // On encoder boards, how long the count may move while the last report still has the door at rest: past
+      // that the opener does not know of the move, and it counts as manual operation
+      requires std::same_as<decltype(T::REPORT_WAIT_MS), const uint32_t>;
+      typename std::integral_constant<uint32_t, T::REPORT_WAIT_MS>;
       // Something reports a door that stopped mid-travel; otherwise (limit switches) the end of
       // the wait behind a STOP takes the door as stopped
       requires std::same_as<decltype(T::REPORTS_STOPS), const bool>;
