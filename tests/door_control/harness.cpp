@@ -45,6 +45,7 @@
 #ifdef ECHO_HANDLING  // the reader and received commands as on an ESP8266; the rest is not an ESP8266's
 #define USE_ESP8266
 #endif
+#include "secplus1_panel.h"
 #include "secplus1_receive.h"
 #undef USE_ESP8266
 #include "secplus1_transmit.h"
@@ -64,7 +65,7 @@ static uint32_t g_now = 0;
 static std::string g_events;
 
 uint32_t millis() { return g_now; }
-// Set by oi_line_at(): an interrupt reads it
+// Set by oi_line_at() and oi_time_us()
 static uint32_t g_now_us = 0;
 uint32_t micros() { return g_now_us; }
 
@@ -226,9 +227,11 @@ template<size_t N> void packet_event(const uint8_t (&packet)[N]) {
 // Secplus1 with its real door sequencing, command handling, wall panel emulation, transmit queue
 // and packet reader; bytes sent are recorded
 struct FakeProtocol : public secplus1::Secplus1Door<FakeProtocol>,
+                      public secplus1::Secplus1Panel<FakeProtocol>,
                       public secplus1::Secplus1Receive<FakeProtocol>,
                       public secplus1::Secplus1Transmit<FakeProtocol> {
   friend class secplus1::Secplus1Door<FakeProtocol>;
+  friend class secplus1::Secplus1Panel<FakeProtocol>;
   friend class secplus1::Secplus1Receive<FakeProtocol>;
   friend class secplus1::Secplus1Transmit<FakeProtocol>;
   using Door = secplus1::Secplus1Door<FakeProtocol>;
@@ -513,7 +516,7 @@ class RATGDOComponent : public DoorControl<FakeHost>, public HubEncoder<ENCODER_
   SingleObservable<float> opening_duration{0};
   SingleObservable<float> closing_duration{0};
 #ifdef RATGDO_USE_CLOSING_DELAY
-  SingleObservable<uint32_t> closing_delay{0};
+  uint8_t closing_delay_{0};
 #endif
   EventValue<DoorState> door_state{DoorState::UNKNOWN};
   // What the obstruction sensor shows; each change is an "obstruction" event
@@ -668,6 +671,7 @@ class RATGDOComponent : public DoorControl<FakeHost>, public HubEncoder<ENCODER_
   using DoorEncoder<FakeHost>::position_stop_sent_;
   using DoorEncoder<FakeHost>::stop_called_off_;
   using DoorEncoder<FakeHost>::move_starting_;
+  using DoorEncoder<FakeHost>::stop_missed_;
   using DoorEncoder<FakeHost>::show_arrived_;
   using DoorEncoder<FakeHost>::encoder_loop_;
 
@@ -812,11 +816,15 @@ template class Secplus2Ttc<FakeProtocol>;
 #define RATGDO_SECPLUS1_OBSTRUCTION_IMPL
 #include "secplus1_obstruction_impl.h"
 
+#define RATGDO_SECPLUS1_PANEL_IMPL
+#include "secplus1_panel_impl.h"
+
 #define RATGDO_SECPLUS1_TRANSMIT_IMPL
 #include "secplus1_transmit_impl.h"
 
 namespace esphome::ratgdo::secplus1 {
 template class Secplus1Door<FakeProtocol>;
+template class Secplus1Panel<FakeProtocol>;
 template class Secplus1Receive<FakeProtocol>;
 template class Secplus1Transmit<FakeProtocol>;
 }  // namespace esphome::ratgdo::secplus1
@@ -931,6 +939,7 @@ void de_press_sent(FakeHost *h, int action) { h->press_sent_(static_cast<esphome
 void de_position_stop_sent(FakeHost *h) { h->position_stop_sent_(); }
 void de_stop_called_off(FakeHost *h) { h->stop_called_off_(); }
 int de_move_starting(FakeHost *h) { return h->move_starting_(); }
+int de_stop_missed(FakeHost *h) { return h->stop_missed_(); }
 void de_show_arrived(FakeHost *h) { h->show_arrived_(); }
 // The encoder's part of DryContact::sync()
 #ifdef RATGDO_USE_ENCODER
@@ -1078,7 +1087,7 @@ void dc_set_durations(FakeHost *h, float opening, float closing) {
   h->closing_duration = closing;
 }
 #ifdef RATGDO_USE_CLOSING_DELAY
-void dc_set_closing_delay(FakeHost *h, uint32_t seconds) { h->closing_delay = seconds; }
+void dc_set_closing_delay(FakeHost *h, uint8_t seconds) { h->closing_delay_ = seconds; }
 #endif
 void dc_set_obstruction_detected(FakeHost *h, int detected) { h->flags_.obstruction_sensor_detected = detected; }
 float dc_duration(FakeHost *h, int closing) { return closing ? *h->closing_duration : *h->opening_duration; }

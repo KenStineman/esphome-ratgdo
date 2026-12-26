@@ -290,7 +290,7 @@ def load(lib_path: Path, variant: str) -> ctypes.CDLL:
         "dc_subscribe_twice": ([ctypes.c_int], None),
         "dc_motor_on": ([h], ctypes.c_int),
         "dc_set_durations": ([h, ctypes.c_float, ctypes.c_float], None),
-        "dc_set_closing_delay": ([h, ctypes.c_uint32], None),
+        "dc_set_closing_delay": ([h, ctypes.c_uint8], None),
         "dc_set_obstruction_detected": ([h, ctypes.c_int], None),
         "dc_duration": ([h, ctypes.c_int], ctypes.c_float),
         "dc_open": ([h], None),
@@ -395,6 +395,7 @@ def load(lib_path: Path, variant: str) -> ctypes.CDLL:
         "de_stop_called_off": ([h], None),
         "de_show_arrived": ([h], None),
         "de_move_starting": ([h], ctypes.c_int),
+        "de_stop_missed": ([h], ctypes.c_int),
         "de_set_pending": ([h, ctypes.c_int], None),
         "de_take_stop_sent": ([h], ctypes.c_int),
         "de_take_position_stop": ([h], ctypes.c_int),
@@ -541,7 +542,7 @@ class Door:
         self.state_names = state_names(lib)
         # +1 when a step toward open counts up, -1 with Encoder Reverse on (reverse_counting())
         self.open_sign = 1
-        # The beam's pulses (_gap()): the most a check counted, and the gap since the last one
+        # For _gap(): the most pulses a check counted, and the gap still open
         self.most_pulses = 1
         self.open_gap_us = 0
 
@@ -727,9 +728,8 @@ class Door:
         gap_us: int | None = None,
     ) -> Door:
         """obstruction_loop()'s checks for ms, one every 50 ms, each counting `pulses`; with no
-        pulses the line reads `line_high` (low: the sensor is asleep). gap_us: the longest gap
-        between two pulses, or since the last one; without it the pulses a check lacks against the
-        most it counted before were lost in a row."""
+        pulses the line reads `line_high` (low: the sensor is asleep). gap_us: the longest gap;
+        without it, the pulses a check lacks were lost in a row (_gap())."""
         for _ in range(ms // 50):
             gap = self._gap(pulses) if gap_us is None else gap_us
             self.wait(50)
@@ -744,7 +744,7 @@ class Door:
         return self
 
     def _gap(self, pulses: int, elapsed_ms: int = 50) -> int:
-        """The longest gap of a check in us, one that began in the checks before it included."""
+        """A check's longest gap in us, with what the checks before it left open."""
         self.most_pulses = max(self.most_pulses, pulses * 50 // elapsed_ms, 1)
         if pulses == 0:
             self.open_gap_us += elapsed_ms * 1000
@@ -1287,8 +1287,7 @@ PRESS_RELEASE_MS = 100
 # How long a press due while the door closes waits, with an obstruction sensor fitted, for
 # obstruction_loop() to read a beam break from just before it
 OBSTRUCTION_READ_MS = 150
-# The gap between pulses that counts as the opener's reversal, in tenths of the normal one
-# (BeamBreaks::REVERSAL_MULTIPLIER_X10)
+# BeamBreaks::REVERSAL_MULTIPLIER_X10
 REVERSAL_MULTIPLIER_X10 = 35
 # How long the wall button must read the same before it is reported
 WALL_BUTTON_DEBOUNCE_MS = 50
@@ -1314,7 +1313,7 @@ ENCODER_CONSTANTS = {
 }
 # A sensor's pulses per 50 ms check, as measured on a Genie sensor (a test value, not a constant)
 OBSTRUCTION_RATE = 16
-# How long those pulses are apart
+# The normal gap between them
 PERIOD_US = 50000 // OBSTRUCTION_RATE
 
 # How long the line must be low before the opener counts the next rise as a new press: a Genie
@@ -1341,8 +1340,7 @@ def learn_obstruction_rate(
 
 
 def flickers(d: Door, pulses: Iterable[int]) -> Door:
-    """obstruction_loop()'s checks, one for each pulse count, each with no two of the pulses it lacks
-    in a row: a beam break, but no gap long enough for the opener's reversal."""
+    """One check for each pulse count, never two lost in a row: no gap long enough for a beam break."""
     for count in pulses:
         d.obstruction_checks(50, count, gap_us=2 * PERIOD_US)
     return d

@@ -40,7 +40,7 @@ inline void BeamBreaks::learn_(uint32_t rate) {
 }
 
 inline bool BeamBreaks::check_gap_(uint32_t gap_us) {
-  // 0 with no rate learned yet, or one too fast to be a sensor: then only a check without a pulse counts
+  // 0 with no rate learned yet, or one too fast to be a sensor: then a gap of a whole check period counts
   const uint32_t normal_gap_us = this->rate_ != 0 ? OBSTRUCTION_CHECK_PERIOD * 1000 * PULSE / this->rate_ : 0;
   const uint32_t limit_us =
       normal_gap_us != 0 ? normal_gap_us * REVERSAL_MULTIPLIER_X10 / 10 : OBSTRUCTION_CHECK_PERIOD * 1000;

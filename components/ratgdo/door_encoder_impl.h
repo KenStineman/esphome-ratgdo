@@ -17,11 +17,7 @@
 
 namespace esphome::ratgdo {
 
-// Grace period for the opener to broadcast a state change after the encoder detects movement.
-// If movement continues without an opener update beyond this threshold, it is attributed to manual operation.
-static constexpr uint32_t PROTOCOL_STALE_MS = 500;
-
-// Motion from rest is shown once it lasted PROTOCOL_STALE_MS and the count is this many steps from
+// Motion from rest is shown once it lasted REPORT_WAIT_MS and the count is this many steps from
 // where the door sat: a door settling a step at an end, and back, has not moved
 static constexpr int16_t ENC_MOTION_MIN_STEPS = 2;
 
@@ -140,7 +136,6 @@ template<typename Host> void DoorEncoder<Host>::show_arrived_() {
     auto &host = *this->host_();
     // Not with a command waiting for the stop: it would go out ahead of the one that replaces it
     if (!host.door_command_pending() && host.encoder_.calibrated() && host.encoder_.arrived_at(millis())) {
-      host.cancel_timeout(scheduler_ids::TIMEOUT_ENCODER_STOPPED);
       this->check_encoder_stopped();
     }
   }
@@ -148,8 +143,16 @@ template<typename Host> void DoorEncoder<Host>::show_arrived_() {
 
 template<typename Host> bool DoorEncoder<Host>::move_starting_() {
   if constexpr (protocol_t<Host>::ENCODER_IS_ONLY_DOOR_SOURCE) {
-    // Two steps the same way, not a one-step wobble at an end
-    return this->host_()->encoder_.moving_steadily_at(millis());
+    // Two steps the same way, not a one-step wobble at an end; or a press went out to start it
+    auto &host = *this->host_();
+    return host.encoder_.moving_steadily_at(millis()) || protocol_t<Host>::press_unanswered(host);
+  }
+  return false;
+}
+
+template<typename Host> bool DoorEncoder<Host>::stop_missed_() {
+  if constexpr (protocol_t<Host>::ENCODER_IS_ONLY_DOOR_SOURCE) {
+    return this->host_()->encoder_.stop_missed();
   }
   return false;
 }
@@ -163,7 +166,7 @@ template<typename Host> void DoorEncoder<Host>::encoder_received(const DoorState
   if (proto_state == DoorState::UNKNOWN) {
     if constexpr (protocol_t<Host>::ENCODER_IS_ONLY_DOOR_SOURCE) {
       // An end just learned, the first one too, is where the door rests, so a step from it
-      // waits PROTOCOL_STALE_MS for more motion, as after sync() at a calibrated boot
+      // waits REPORT_WAIT_MS for more motion, as after sync() at a calibrated boot
       if (state_at_end(door_state)) {
         host.protocol_door_state_ = door_state;
       }
@@ -175,7 +178,7 @@ template<typename Host> void DoorEncoder<Host>::encoder_received(const DoorState
   if (state_moving(door_state) && state_at_rest(proto_state)) {
     if (host.encoder_motion_onset_ms_ == 0) {
       host.encoder_motion_onset_ms_ = millis();
-    } else if (millis() - host.encoder_motion_onset_ms_ > PROTOCOL_STALE_MS &&
+    } else if (millis() - host.encoder_motion_onset_ms_ > protocol_t<Host>::REPORT_WAIT_MS &&
                (!state_at_rest(*host.door_state) || host.encoder_.steps_from_rest() >= ENC_MOTION_MIN_STEPS)) {
       host.manually_operated_state = ManuallyOperatedState::YES;
       host.set_resolved_door_state(door_state);
@@ -199,7 +202,9 @@ template<typename Host> void DoorEncoder<Host>::press_sent_(DoorAction action) {
   const uint32_t now = millis();
   const DoorState state = *host.door_state;
   const bool moving = state_moving(state) || host.encoder_.moving_at(now);
-  if (action == DoorAction::STOP || moving) {
+  // Pending: a press that stops a door not shown moving yet (press_going_out())
+  if (action == DoorAction::STOP || moving ||
+      (protocol_t<Host>::ENCODER_IS_ONLY_DOOR_SOURCE && host.door_command_pending())) {
     host.encoder_.stop_sent(now);
   }
 }
@@ -292,6 +297,14 @@ inline void ESPHOME_ALWAYS_INLINE DoorEncoder<Host>::check_ends_at_stop_(bool de
              LOG_STR_ARG(past_end ? LOG_STR("extended") : LOG_STR("snapped")), host.encoder_.count(),
              host.encoder_.min_count(), host.encoder_.max_count());
   }
+  if constexpr (!protocol_t<Host>::ENCODER_IS_ONLY_DOOR_SOURCE) {
+    // Moved by hand for less than REPORT_WAIT_MS: the opener still has the door at the end it left
+    const DoorState proto_state = host.protocol_door_state_;
+    if (at_end == DoorState::STOPPED && host.encoder_motion_onset_ms_ != 0 && state_at_end(proto_state) &&
+        proto_state != boundary_state && host.encoder_.steps_from_rest() >= ENC_MOTION_MIN_STEPS) {
+      host.manually_operated_state = ManuallyOperatedState::YES;
+    }
+  }
   this->encoder_received(at_end);
 }
 
@@ -300,6 +313,8 @@ template<typename Host> void DoorEncoder<Host>::check_encoder_stopped() {
   ESP_LOGI(TAG, "Encoder stopped: step=%d min=%d max=%d dir=%d", host.encoder_.count(), host.encoder_.min_count(),
            host.encoder_.max_count(), host.encoder_.direction());
   if constexpr (protocol_t<Host>::ENCODER_IS_ONLY_DOOR_SOURCE) {
+    // Called before its time: shown as arrived, or a press starts the next move
+    host.cancel_timeout(TIMEOUT_ENCODER_STOPPED);
     // The door is at rest, however it stopped (the wall button, even in a move's first steps): a
     // move's timer would now restart it. A move queued behind a STOP arms its own below
     host.cancel_timeout(TIMEOUT_MOVE_TO_POSITION);

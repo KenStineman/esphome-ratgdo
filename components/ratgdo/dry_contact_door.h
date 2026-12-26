@@ -24,6 +24,10 @@ static constexpr uint32_t PRESS_RELEASE_MS = 100;
 // once more than OBSTRUCTION_CHECK_PERIOD has passed, up to a loop late, and the check under way
 // at the break can still read clear)
 static constexpr uint32_t OBSTRUCTION_READ_MS = 150;
+// How long a door counts as moving after a press that starts it: the limit switch or the encoder shows it later.
+// If the opener missed the press, no repeat of it is sent until then. Without an encoder also the wait before the
+// switches are read again for a door turned back to OPEN
+static constexpr uint32_t LEAVING_MS = 2000;
 // How long the wall button must read the same before it is reported: its contacts bounce
 static constexpr uint32_t WALL_BUTTON_DEBOUNCE_MS = 50;
 static_assert(WALL_BUTTON_DEBOUNCE_MS < (1u << 16), "the wall button's read time is kept in 16 bits");
@@ -64,7 +68,7 @@ template<typename Host> class DryContactDoor : public DryContactSource {
   // Each loop: reads the wall button on the control line and reports it once debounced; a press
   // changes the door state as a press of its single button (wall_button_pressed()) and sends nothing
   void read_wall_button(uint32_t now);
-  // Against the learned pulse rate, see BeamBreaks
+  // See BeamBreaks::check()
   bool beam_break(uint32_t pulses, uint32_t elapsed_ms, uint32_t gap_us, bool awake);
   // With discrete_controls; a stopped opener answers the single button by reversing its last move.
   // The board's discrete outputs are configured either way, so a pin alone does not say
@@ -96,24 +100,22 @@ template<typename Host> class DryContactDoor : public DryContactSource {
            (door.moving_(state) && door_motion(door) == DoorState::CLOSING && !door.protocol_.closes_without_sensors());
   }
   static constexpr bool STOP_WAIT_FROM_SEND = false;
+  // No opener reports: how long the count moves before a door at rest counts as moving
+  static constexpr uint32_t REPORT_WAIT_MS = 500;
   // The STOP pulse has settled by then
   static constexpr uint32_t STOP_ANSWER_WAIT_MS = 2000;
-  // No press is matched to the report that answers it
-  template<typename Door> static constexpr bool press_unanswered(Door &) { return false; }
   // The closed limit or the encoder shows CLOSED: nothing to correct
   template<typename Door> static DoorState door_state_received(Door &, DoorState reported, bool) { return reported; }
   template<typename Door> static void restored_at_boot(Door &, bool) {}
   template<typename Door> static void encoder_step(Door &, int16_t) {}
   // Nothing to read back after an end only the encoder shows
   template<typename Door> static void encoder_end_inferred(Door &, DoorState) {}
-  // The one button has no other press to try
-  template<typename Door> static constexpr bool turn_after_unanswered_stop(Door &, DoorPending) { return false; }
   // A STOP of ratgdo's own goes only to a door that reads CLOSING while the beam is blocked: one that
   // opens is left to open, also when the opener is only assumed to have reversed it
   template<typename Door> static bool own_stop_ruled_out(Door &door) {
     return press_ruled_out(door, DoorAction::STOP, /* own_stop= */ true);
   }
-  // Lost pulses from before the door closes are not what the opener reverses it for
+  // A gap that ended before the close is not what the opener reverses the door for
   template<typename Door> static void door_state_changing(Door &door, DoorState state, uint32_t now) {
     DryContactSource::door_state_changing(door, state, now);
     if (state == DoorState::CLOSING) {
