@@ -65,7 +65,9 @@ ObstructionState DryContactDoor<Host>::pin_obstruction_state(Door &door, bool ob
     return ObstructionState::CLEAR;
   }
   // Counted first: a break that began at rest is not the reversal of the next close
+  const auto loss_ms = beam.estimated_loss_ms();
   if (beam.count_reversal() && is_closing(door)) {
+    ESP_LOGD(TAG, "Beam reversal inferred (%u ms estimated)", static_cast<unsigned>(loss_ms));
     opener_reversed(door);
   }
   return ObstructionState::OBSTRUCTED;
