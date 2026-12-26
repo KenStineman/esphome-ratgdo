@@ -19,7 +19,18 @@ inline bool BeamBreaks::check(uint32_t pulses, uint32_t elapsed_ms, bool awake, 
   }
   const bool held = this->held();
   this->hold_left_ms_ -= std::min<uint32_t>(this->hold_left_ms_, elapsed_ms);
-  this->blocked_for_(this->blocked_ms_in_(pulses, elapsed_ms));
+  const uint32_t missing_ms = this->blocked_ms_in_(pulses, elapsed_ms);
+  this->blocked_for_(missing_ms);
+  // Experiment only: log meaningful losses before the reversal is counted, including short losses.
+  // The 10 ms cutoff limits diagnostic output; it does not change obstruction or reversal detection.
+  if (closing && awake && this->rate_ > 0 && missing_ms > 0 && this->blocked_ms_ != COUNTED &&
+      (missing_ms >= 10 || this->blocked_ms_ >= REVERSAL_MS)) {
+    ESP_LOGD(TAG,
+             "Beam loss estimate: %" PRIu32 " ms this check, %u ms accumulated, %" PRIu32 " pulses in %" PRIu32
+             " ms, learned=%" PRIu32 " pulses/50 ms, reversal threshold=%u ms",
+             missing_ms, static_cast<unsigned>(this->blocked_ms_), pulses, elapsed_ms, this->rate_ / PULSE,
+             static_cast<unsigned>(REVERSAL_MS));
+  }
   if (!awake || pulses == 0) {
     // A sleeping or fully blocked sensor is left to the zero-pulse check
     this->clear_low_run_();
