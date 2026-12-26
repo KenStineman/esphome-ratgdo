@@ -40,8 +40,7 @@ class ObstructionInput {
       return;
     }
     uint32_t pulses;
-    // The longest gap between two pulses, the second since the last check, or since the last pulse. Timed
-    // for dry contact only, the one protocol whose beam_break() uses it
+    // The longest gap between two pulses, or since the last one; 0 except on dry contact, the only one to use it
     uint32_t gap_us = 0;
     {
       InterruptLock lock;  // a pulse in between would be lost
@@ -62,7 +61,7 @@ class ObstructionInput {
   }
 
 #ifdef PROTOCOL_DRYCONTACT
-  // The next check is not told of a gap that is already over
+  // Drops a gap that is already over; one still open counts on
   void forget_gap() { this->longest_gap_us_ = 0; }
 #endif
 

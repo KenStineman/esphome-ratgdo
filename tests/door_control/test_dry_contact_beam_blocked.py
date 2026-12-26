@@ -130,7 +130,7 @@ def test_a_refused_command_does_not_go_out_after_the_closing_delay(
 
 
 def block_briefly(door: Door) -> Door:
-    """The beam flickers for one check: ratgdo does not take the opener to have reversed a closing door."""
+    """The beam flickers for one check: blocked, but no reversal."""
     return flickers(learn_obstruction_rate(door), [10])
 
 

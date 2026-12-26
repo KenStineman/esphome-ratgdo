@@ -1312,8 +1312,7 @@ def test_a_glitch_when_the_open_is_due_delays_it_once(dry: Door, beam: int) -> N
 
 
 def test_a_flickering_beam_does_not_hold_a_waiting_press_back(dry: Door) -> None:
-    """A beam that flickers for one check in three reads blocked each time the wait ends: the press still
-    goes out after the second wait."""
+    """The beam reads blocked each time the wait ends: the press still goes out after the second wait."""
     opening(learn_obstruction_rate(dry.obstruction_sensor()))
     m = dry.mark()
     open_at_rest(dry).wait(RERUN_MS + 90)

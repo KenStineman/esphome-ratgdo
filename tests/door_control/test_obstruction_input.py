@@ -51,7 +51,7 @@ class Input(PinInput):
         self, after: int = DUE_MS, *, asleep: bool = False, at_us: int | None = None
     ) -> Check | None:
         """The check made after ms, which answers asleep; None when none was due. at_us: the time in us
-        then, that of the last pulse without it."""
+        then, by default that of the last pulse."""
         if at_us is not None:
             self.lib.oi_time_us(self.p, at_us)
         self.now = (self.now + after) % 2**32

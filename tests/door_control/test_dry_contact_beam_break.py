@@ -786,7 +786,7 @@ def beam_reads(d: Door, pulses: Iterable[int]) -> Door:
     return d
 
 
-# Pulses missing here and there, never a gap long enough for the reversal
+# The pulses each check counts (flickers())
 FLICKERS = [
     pytest.param([12], id="one_check"),
     pytest.param([11, 11], id="two_checks"),
@@ -1028,7 +1028,7 @@ def test_checks_before_a_report_do_not_count_toward_a_slower_sensor(dc: Door) ->
 
 
 def gap_read(d: Door, us: int, pulses: int = RATE - 3) -> Door:
-    """obstruction_loop()'s check after a gap between two pulses of us."""
+    """One check whose longest gap is us."""
     return d.obstruction_checks(50, pulses, gap_us=us)
 
 
@@ -1112,8 +1112,7 @@ def test_a_gap_at_rest_or_while_opening_is_no_beam_break(dry: Door) -> None:
 
 
 def test_the_gap_of_a_break_counted_at_rest_is_no_reversal(dry: Door) -> None:
-    """The beam is blocked before the close and clears during it: the pulse that ends the gap comes
-    while the door closes, but the break was counted at rest."""
+    """The pulse that ends the gap comes while the door closes, but the break was counted at rest."""
     dry.open_limit(True)
     beam_reads(dry, [RATE] * BLOCK + [0] * 10)
     m = dry.mark()
@@ -1146,8 +1145,7 @@ def clears_once(d: Door, m: int) -> None:
 def test_a_beam_blocked_until_the_door_is_open_stays_obstructed(
     dry: Door, first: int
 ) -> None:
-    """Blocked during a check that still counts `first` pulses, through the reversal and the opening,
-    and for a minute at the open limit."""
+    """From a check that still counts `first` pulses until a minute after the door is open."""
     dry.durations(10, 10).open_limit(True)
     m = dry.mark()
     beam_reads(dry, [RATE] * BLOCK)

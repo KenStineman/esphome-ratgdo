@@ -65,7 +65,7 @@ static uint32_t g_now = 0;
 static std::string g_events;
 
 uint32_t millis() { return g_now; }
-// Set by oi_line_at(): an interrupt reads it
+// Set by oi_line_at() and oi_time_us()
 static uint32_t g_now_us = 0;
 uint32_t micros() { return g_now_us; }
 

@@ -69,7 +69,7 @@ template<typename Host> class DryContactDoor : public DryContactSource {
   // Each loop: reads the wall button on the control line and reports it once debounced; a press
   // changes the door state as a press of its single button (wall_button_pressed()) and sends nothing
   void read_wall_button(uint32_t now);
-  // Against the learned pulse rate, see BeamBreaks
+  // See BeamBreaks::check()
   bool beam_break(uint32_t pulses, uint32_t elapsed_ms, uint32_t gap_us, bool awake);
   // With discrete_controls; a stopped opener answers the single button by reversing its last move.
   // The board's discrete outputs are configured either way, so a pin alone does not say
@@ -116,7 +116,7 @@ template<typename Host> class DryContactDoor : public DryContactSource {
   template<typename Door> static bool own_stop_ruled_out(Door &door) {
     return press_ruled_out(door, DoorAction::STOP, /* own_stop= */ true);
   }
-  // Lost pulses from before the door closes are not what the opener reverses it for
+  // A gap that ended before the close is not what the opener reverses the door for
   template<typename Door> static void door_state_changing(Door &door, DoorState state, uint32_t now) {
     DryContactSource::door_state_changing(door, state, now);
     if (state == DoorState::CLOSING) {

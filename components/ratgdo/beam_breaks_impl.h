@@ -31,11 +31,8 @@ inline bool BeamBreaks::check(uint32_t pulses, uint32_t elapsed_ms, uint32_t gap
   const uint32_t rate = pulses * (OBSTRUCTION_CHECK_PERIOD * PULSE) / elapsed_ms;
   if (!held && !closing) {
     this->clear_low_run_();
-  } else if (this->rate_ > 0) {
-    const bool low = this->check_low_(rate, held);
-    if (low || (closing && interrupted)) {
-      return true;
-    }
+  } else if (this->rate_ > 0 && (this->check_low_(rate, held) || (closing && interrupted))) {
+    return true;
   }
   if (pulses > OBSTRUCTION_PULSES_LOWER_LIMIT) {
     this->hold_left_ms_ = 0;  // the beam is clear, also with no rate learned yet
@@ -48,7 +45,7 @@ inline bool BeamBreaks::check(uint32_t pulses, uint32_t elapsed_ms, uint32_t gap
 }
 
 inline bool BeamBreaks::check_gap_(uint32_t gap_us) {
-  // 0 with no rate learned yet, or one too fast to be a sensor: then only a check without a pulse counts
+  // 0 with no rate learned yet, or one too fast to be a sensor: then a gap of a whole check period counts
   const uint32_t normal_gap_us = this->rate_ != 0 ? OBSTRUCTION_CHECK_PERIOD * 1000 * PULSE / this->rate_ : 0;
   const uint32_t limit_us =
       normal_gap_us != 0 ? normal_gap_us * REVERSAL_MULTIPLIER_X10 / 10 : OBSTRUCTION_CHECK_PERIOD * 1000;

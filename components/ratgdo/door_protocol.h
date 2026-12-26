@@ -105,8 +105,8 @@ concept DoorProtocolContract =
       // pin reading or not (now)
       { T::obstruction_checked(door, now_ms) } -> std::same_as<void>;
       // Whether a check that counted pulses over elapsed_ms is a brief beam break, taken as a broken
-      // reading (awake: the sensor has not read asleep for the last ASLEEP_SETTLE_MS)
-      // gap_us: the longest gap between two pulses, or since the last one; 0 where they are not timed
+      // reading (awake: the sensor has not read asleep for the last ASLEEP_SETTLE_MS; gap_us as in
+      // ObstructionInput)
       { protocol.beam_break(pulses, elapsed_ms, gap_us, awake) } -> std::same_as<bool>;
       // A pin reading, broken (obstructed) or clear: the state to show. The protocol may
       // also act on the reading here (DryContactDoor: the opener's reversal)
