@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import pytest
 
-from .door import Door, flickers, learn_obstruction_rate
+from .door import Door
 
 Command = Callable[[Door], Door]
 
@@ -201,8 +201,9 @@ def test_move_down_is_still_ended(dry: Door) -> None:
     """The opener does not turn the door, so without its STOP the move would close it."""
     at_open(dry.durations(12, 12).obstruction_sensor())
     m = dry.mark()
-    learn_obstruction_rate(dry.position(0.5).open_limit(False).wait(5930))
-    flickers(dry, [10]).wait(100)
+    dry.position(0.5).pin(True).open_limit(False).wait(5000)
+    assert (dry.state, dry.obstruction) == ("CLOSING", "OBSTRUCTED"), dry.trace(m)
+    dry.wait(3000)
     assert dry.actions(m) == ["CLOSE", "STOP"], dry.trace(m)
 
 

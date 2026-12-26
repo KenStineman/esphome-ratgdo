@@ -2,7 +2,6 @@
 
 #ifdef PROTOCOL_DRYCONTACT
 
-#include <algorithm>
 #include <cstdint>
 
 namespace esphome::ratgdo::dry_contact {
@@ -10,8 +9,8 @@ namespace esphome::ratgdo::dry_contact {
 // Beam breaks on the obstruction pin, for an opener that reports nothing: whether a check of
 // obstruction_loop() is one, and whether the opener reversed the door for it.
 //
-// The break: while the door closes, a gap long enough for the opener's reversal (REVERSAL_MULTIPLIER_X10).
-// It counts as the reversal once, and lasts until a check reads clear, whatever the door does meanwhile. A
+// The break: a gap long enough for the opener's reversal (REVERSAL_MULTIPLIER_X10). It shows while the door
+// closes, and one taken as the reversal goes on until a check reads clear, whatever the door does meanwhile. A
 // check without pulses, or before the sensor has settled awake, is left to the check for asleep or obstructed.
 //
 // The normal gap: that of the average rate of AVERAGE_CHECKS clear checks in a row. Nothing is learned while
@@ -40,7 +39,7 @@ class BeamBreaks {
     return closing;
   }
   // The opener reversed the door for the break
-  void reversed() { this->handled_ = Handled::REVERSAL; }
+  void set_reversed() { this->handled_ = Handled::REVERSAL; }
   // While the break that is taken as the opener's reversal lasts
   bool reversal_inferred() const { return this->handled_ == Handled::REVERSAL; }
   // The pin read clear. Not part of check(): it also ends a gap from while the sensor slept

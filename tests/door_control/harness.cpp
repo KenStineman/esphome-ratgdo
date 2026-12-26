@@ -854,7 +854,6 @@ int dc_const(const char *name) {
       {"PRESS_MS", static_cast<int>(dry_contact::PRESS_MS)},
       {"PRESS_RELEASE_MS", static_cast<int>(dry_contact::PRESS_RELEASE_MS)},
       {"OBSTRUCTION_READ_MS", static_cast<int>(dry_contact::OBSTRUCTION_READ_MS)},
-      {"REVERSAL_MULTIPLIER_X10", dry_contact::BeamBreaks::REVERSAL_MULTIPLIER_X10},
       {"WALL_BUTTON_DEBOUNCE_MS", static_cast<int>(dry_contact::WALL_BUTTON_DEBOUNCE_MS)},
 #endif
 #ifdef PROTOCOL_SECPLUSV2

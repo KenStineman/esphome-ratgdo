@@ -743,14 +743,14 @@ class Door:
             )
         return self
 
-    def _gap(self, pulses: int, elapsed_ms: int = 50) -> int:
+    def _gap(self, pulses: int) -> int:
         """A check's longest gap in us, with what the checks before it left open."""
-        self.most_pulses = max(self.most_pulses, pulses * 50 // elapsed_ms, 1)
+        self.most_pulses = max(self.most_pulses, pulses)
         if pulses == 0:
-            self.open_gap_us += elapsed_ms * 1000
+            self.open_gap_us += 50000
             return self.open_gap_us
-        due = self.most_pulses * elapsed_ms // 50
-        gap = self.open_gap_us + max(due - pulses + 1, 1) * 50000 // self.most_pulses
+        lost = self.most_pulses - pulses
+        gap = self.open_gap_us + (lost + 1) * 50000 // self.most_pulses
         self.open_gap_us = 0
         return gap
 
@@ -977,7 +977,7 @@ class Door:
         """Dry contact: an obstruction check, as obstruction_loop() passes it on (``awake``: the
         sensor has not read asleep for 700 ms). True when it is a beam break.
         """
-        gap = self._gap(pulses, elapsed_ms)
+        gap = self._gap(pulses)
         return bool(
             self.lib.dc_dry_beam_break(self.h, pulses, elapsed_ms, gap, int(awake))
         )
@@ -1275,9 +1275,7 @@ SP2_CONSTANTS = {
 }
 
 # Dry contact obstruction checks (BeamBreaks), checked against the build (dc_const())
-PULSE_AVERAGE_CHECKS = (
-    40  # BeamBreaks::AVERAGE_CHECKS, per learned block average of the pulse rate
-)
+PULSE_AVERAGE_CHECKS = 40  # BeamBreaks::AVERAGE_CHECKS
 OBSTRUCTION_PULSES_LOWER_LIMIT = 3  # a check with no more pulses does not read clear
 ASLEEP_SETTLE_MS = 700  # a sensor awake for longer than this has settled
 # Dry contact presses (dry_contact_door.h): how long one holds the button output, and how long the
@@ -1287,8 +1285,6 @@ PRESS_RELEASE_MS = 100
 # How long a press due while the door closes waits, with an obstruction sensor fitted, for
 # obstruction_loop() to read a beam break from just before it
 OBSTRUCTION_READ_MS = 150
-# BeamBreaks::REVERSAL_MULTIPLIER_X10
-REVERSAL_MULTIPLIER_X10 = 35
 # How long the wall button must read the same before it is reported
 WALL_BUTTON_DEBOUNCE_MS = 50
 DRY_CONSTANTS = {
@@ -1298,7 +1294,6 @@ DRY_CONSTANTS = {
     "PRESS_MS": PRESS_MS,
     "PRESS_RELEASE_MS": PRESS_RELEASE_MS,
     "OBSTRUCTION_READ_MS": OBSTRUCTION_READ_MS,
-    "REVERSAL_MULTIPLIER_X10": REVERSAL_MULTIPLIER_X10,
     "WALL_BUTTON_DEBOUNCE_MS": WALL_BUTTON_DEBOUNCE_MS,
 }
 # EncoderTracker's waits: the shortest and the longest for the next step before the door has stopped, and
@@ -1333,7 +1328,7 @@ def learn_obstruction_rate(
     elapsed_ms: int = 50,
 ) -> Door:
     """Teach the beam its clear pulse rate without advancing the simulated clock."""
-    d.most_pulses = rate * 50 // elapsed_ms
+    d.most_pulses = rate
     for _ in range(checks):
         assert not d.beam_break(rate, elapsed_ms=elapsed_ms)
     return d

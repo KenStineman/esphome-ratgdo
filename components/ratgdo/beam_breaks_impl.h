@@ -1,7 +1,6 @@
 #pragma once
 
-// Definitions for BeamBreaks (beam_breaks.h), included once, by dry_contact_door_impl.h. The file that
-// includes that one supplies TAG and the ESP_LOG macros.
+// Definitions for BeamBreaks (beam_breaks.h), included once, by dry_contact_door_impl.h
 
 #ifdef RATGDO_DRY_CONTACT_DOOR_IMPL
 
@@ -20,7 +19,8 @@ inline bool BeamBreaks::check(uint32_t pulses, uint32_t elapsed_ms, uint32_t gap
     this->start_average_();
     return false;  // a sleeping or fully blocked sensor is left to the zero-pulse check
   }
-  // No gap is twice the check's own average or more
+  // No gap is twice the check's own average or more. Asked of a long gap only: a clear beam's uneven pulses can
+  // miss it, and have to teach too
   const bool even = gap_us < 2 * 1000 * elapsed_ms / pulses;
   if (pulses > OBSTRUCTION_PULSES_LOWER_LIMIT && !obstructed && (!interrupted || even)) {
     // The product fits in 32 bits, as the pulses are counted in 16

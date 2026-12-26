@@ -90,7 +90,7 @@ class DryContactSwitches {
   template<typename Door> static bool came_down(Door &door) {
     return door.protocol_.stopped_from_ == DoorState::CLOSING;
   }
-  // While the beam break that reported the reversal holds (reversal_begins())
+  // While the beam break taken as the opener's reversal lasts (reversal_begins())
   template<typename Door> static bool may_still_close(Door &door, DoorState motion) {
     return motion == DoorState::OPENING && door.protocol_.beam_.reversal_inferred();
   }
