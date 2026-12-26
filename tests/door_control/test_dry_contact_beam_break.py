@@ -789,6 +789,17 @@ def test_a_few_pulses_before_the_rate_is_learned_are_no_reversal(dry: Door) -> N
     assert dry.state == "OPENING", dry.trace(m)
 
 
+def test_a_blocked_beam_is_no_reversal_until_its_gap_is_long_enough(dry: Door) -> None:
+    """No rate is learned yet, and the first check without a pulse comes 49 ms after the last one."""
+    closing(dry)
+    m = dry.mark()
+    dry.obstruction_checks(50, 0, line_high=True, gap_us=49000)
+    assert dry.obstructions(m) == ["OBSTRUCTED"], dry.trace(m)
+    assert dry.state == "CLOSING", dry.trace(m)
+    dry.obstruction_checks(50, 0, line_high=True, gap_us=99000)
+    assert dry.state == "OPENING", dry.trace(m)
+
+
 def test_a_break_counted_at_rest_is_no_reversal_of_the_next_close(dry: Door) -> None:
     """The beam is blocked while the door is open, and stays so as the door is closed from the wall:
     one break counts once, and it did before the close."""
